@@ -17,6 +17,7 @@ package com.jagrosh.jmusicbot.unit;
 
 import com.jagrosh.jmusicbot.BotConfig;
 import dev.lavalink.youtube.YoutubeAudioSourceManager;
+import dev.lavalink.youtube.YoutubeSourceOptions;
 import dev.lavalink.youtube.clients.skeleton.Client;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -233,12 +234,12 @@ class AudioSourceOAuthTest {
             Object[] oauthClients = (Object[]) buildClients.invoke(null, true);
             assertNotNull(oauthClients, "Should return clients for OAuth mode");
             assertEquals(6, oauthClients.length, "OAuth mode should use 6 clients");
-            
+
             // Verify client types
-            assertEquals("IosWithThumbnail", oauthClients[0].getClass().getSimpleName(),
-                "First OAuth client should be <IosWithThumbnail>");
-            assertEquals("AndroidVrWithThumbnail", oauthClients[1].getClass().getSimpleName(),
-                "Second OAuth client should be <AndroidVrWithThumbnail>");
+            assertEquals("VisionOsClient", oauthClients[0].getClass().getSimpleName(),
+                "First OAuth client should be <VisionOsClient> (plays without a PO token)");
+            assertEquals("AndroidVrClient", oauthClients[1].getClass().getSimpleName(),
+                "Second OAuth client should be <AndroidVrClient>");
             assertEquals("MWebWithThumbnail", oauthClients[2].getClass().getSimpleName(),
                 "Third OAuth client should be <MWebWithThumbnail>");
             assertEquals("WebWithThumbnail", oauthClients[3].getClass().getSimpleName(),
@@ -247,16 +248,7 @@ class AudioSourceOAuthTest {
                 "Fifth OAuth client should be Tv");
             assertEquals("TvHtml5SimplyWithThumbnail", oauthClients[5].getClass().getSimpleName(),
                 "Sixth OAuth client should be TvHtml5SimplyWithThumbnail");
-            // IOS must keep playback enabled - it is the only client YouTube still serves anonymously
-            assertTrue(((Client) oauthClients[0]).getOptions().getPlayback(),
-                "IOS client should have playback enabled");
-            // Verify the metadata-only clients have playback disabled
-            for (int i = 1; i < 4; i++) {
-                Client client = (Client) oauthClients[i];
-                assertFalse(client.getOptions().getPlayback(), 
-                    String.format("OAuth client %d (%s) should have playback disabled", 
-                        i, client.getClass().getSimpleName()));
-            }
+            assertPlaybackRoles(oauthClients);
         }
 
         @Test
@@ -268,33 +260,48 @@ class AudioSourceOAuthTest {
             Object[] nonOauthClients = (Object[]) buildClients.invoke(null, false);
             assertNotNull(nonOauthClients, "Should return clients for non-OAuth mode");
             assertEquals(5, nonOauthClients.length, "Non-OAuth mode should use 5 clients");
-            
+
             // Verify client types
-            assertEquals("IosWithThumbnail", nonOauthClients[0].getClass().getSimpleName(),
-                "First non-OAuth client should be <IosWithThumbnail>");
-            assertEquals("AndroidVrWithThumbnail", nonOauthClients[1].getClass().getSimpleName(),
-                "Second non-OAuth client should be <AndroidVrWithThumbnail>");
+            assertEquals("VisionOsClient", nonOauthClients[0].getClass().getSimpleName(),
+                "First non-OAuth client should be <VisionOsClient> (plays without a PO token)");
+            assertEquals("AndroidVrClient", nonOauthClients[1].getClass().getSimpleName(),
+                "Second non-OAuth client should be <AndroidVrClient>");
             assertEquals("MWebWithThumbnail", nonOauthClients[2].getClass().getSimpleName(),
                 "Third non-OAuth client should be <MWebWithThumbnail>");
             assertEquals("WebWithThumbnail", nonOauthClients[3].getClass().getSimpleName(),
                 "Fourth non-OAuth client should be <WebWithThumbnail>");
             assertEquals("TvHtml5SimplyWithThumbnail", nonOauthClients[4].getClass().getSimpleName(),
                 "Fifth non-OAuth client should be <TvHtml5SimplyWithThumbnail>");
+            assertPlaybackRoles(nonOauthClients);
+        }
+
+        /**
+         * VISIONOS plays first. ANDROID_VR is metadata-only: without a GVS PO token YouTube serves
+         * only about the first minute of its audio URLs, so as a playback client it would just cost
+         * a 403 round trip per track. Every other client stays a playback fallback.
+         */
+        private void assertPlaybackRoles(Object[] clients) {
+            for (Object o : clients) {
+                Client client = (Client) o;
+                boolean expectPlayback = !"AndroidVrClient".equals(client.getClass().getSimpleName());
+                assertEquals(expectPlayback, client.getOptions().getPlayback(),
+                    client.getClass().getSimpleName() + (expectPlayback ? " should" : " should not") + " be used for playback");
+            }
         }
 
         @Test
-        @DisplayName("YouTube options include remote cipher when OAuth is enabled")
-        void youtubeOptionsIncludeRemoteCipherForOAuth() throws Exception {
+        @DisplayName("YouTube options always include the remote cipher, regardless of OAuth")
+        void youtubeOptionsAlwaysIncludeRemoteCipher() throws Exception {
             Method buildOptions = getBuildYoutubeOptionsMethod();
             
-            BotConfig mockConfig = createMockConfig(true, 10);
+            YoutubeSourceOptions options = (YoutubeSourceOptions) buildOptions.invoke(null);
             
-            // We can't easily verify the internal state of YoutubeSourceOptions,
-            // but we can verify the method completes without throwing
-            assertDoesNotThrow(() -> {
-                Object options = buildOptions.invoke(null, mockConfig);
-                assertNotNull(options, "Should return options for OAuth mode");
-            });
+            assertNotNull(options, "Should return options");
+            assertEquals("https://cipher.kikkia.dev/", options.getRemoteCipherUrl(),
+                "Remote cipher must always be configured; youtube-source no longer maintains "
+                    + "local signature extraction, so deciphering has to be offloaded");
+            assertEquals("jmusicbot", options.getRemoteCipherUserAgent(),
+                "Remote cipher user agent should identify the bot");
         }
         
         private Method getBuildYoutubeClientsMethod() throws NoSuchMethodException {
@@ -306,7 +313,7 @@ class AudioSourceOAuthTest {
         
         private Method getBuildYoutubeOptionsMethod() throws NoSuchMethodException {
             Class<?> audioSourceClass = com.jagrosh.jmusicbot.audio.AudioSource.class;
-            Method method = audioSourceClass.getDeclaredMethod("buildYoutubeOptions", BotConfig.class);
+            Method method = audioSourceClass.getDeclaredMethod("buildYoutubeOptions");
             method.setAccessible(true);
             return method;
         }

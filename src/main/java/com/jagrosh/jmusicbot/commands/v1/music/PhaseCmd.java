@@ -57,8 +57,8 @@ public class PhaseCmd extends MusicCommand
         else if (args.equalsIgnoreCase("stop"))
             phaseService.stop(event.getGuild(), output);
         else if (args.equalsIgnoreCase("normal"))
-            phaseService.switchToNormal(event.getGuild(), event.getTextChannel(), output);
+            phaseService.switchToNormal(event.getGuild(), event.getGuildChannel(), output);
         else
-            phaseService.start(event.getGuild(), event.getTextChannel(), args, output);
+            phaseService.start(event.getGuild(), event.getGuildChannel(), args, output);
     }
 }

@@ -44,6 +44,7 @@ import com.jagrosh.jmusicbot.entities.UserInteraction;
 import com.jagrosh.jmusicbot.entities.UserInteraction.Level;
 import com.jagrosh.jmusicbot.utils.OtherUtil;
 import com.jagrosh.jmusicbot.utils.TimeUtil;
+import com.jagrosh.jmusicbot.ytdlp.YtDlpSettings;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -61,7 +62,7 @@ public class BotConfig {
     private String token, prefix, altprefix, helpWord, playlistsFolder, logLevel,
             successEmoji, warningEmoji, errorEmoji, loadingEmoji, searchingEmoji,
             evalEngine, guiTheme;
-    private boolean stayInChannel, songInGame, npImages, npMinimalMessage, npShowButtons, showNpProgressBar, updatealerts, useEval, dbots, useYouTubeOauth, guiEnabled;
+    private boolean stayInChannel, songInGame, npImages, npMinimalMessage, npShowButtons, showNpProgressBar, updatealerts, useEval, dbots, useYouTubeOauth, useBilibiliBrowserCookie, guiEnabled;
     private long owner, maxSeconds, aloneTimeUntilStop;
     private long clearChannelAgeDays;
     private int maxYTPlaylistPages, maxHistorySize, guiFontSize, nasBufferMs, frameBufferMs, proxyPort, clearChannelDeleteLimit;
@@ -72,6 +73,7 @@ public class BotConfig {
     private Activity game;
     private Config aliases, transforms;
     private Set<AudioSource> enabledAudioSources;
+    private YtDlpSettings ytDlpSettings;
 
     private boolean valid = false;
 
@@ -269,11 +271,13 @@ public class BotConfig {
         maxYTPlaylistPages = MAX_YT_PLAYLIST_PAGES.getInt(config);
         maxHistorySize = MAX_HISTORY_SIZE.getInt(config);
         useYouTubeOauth = USE_YOUTUBE_OAUTH.getBoolean(config);
+        useBilibiliBrowserCookie = BILIBILI_BROWSER_COOKIE.getBoolean(config);
         aloneTimeUntilStop = ALONE_TIME_UNTIL_STOP.getLong(config);
         playlistsFolder = PLAYLISTS_FOLDER.getString(config);
         aliases = ALIASES.getConfig(config);
         transforms = TRANSFORMS.getConfig(config);
-        
+        ytDlpSettings = YtDlpSettings.fromConfig(config);
+
         // Handle audiosources - pass migrated user config to check which sources were explicitly set
         loadAudioSources(config, migratedUserConfig);
         
@@ -520,6 +524,10 @@ public class BotConfig {
         return useYouTubeOauth;
     }
 
+    public boolean useBilibiliBrowserCookie() {
+        return useBilibiliBrowserCookie;
+    }
+
     public String getMaxTime() {
         return TimeUtil.formatTime(maxSeconds * 1000);
     }
@@ -604,5 +612,9 @@ public class BotConfig {
     
     public boolean proxyGithub() {
         return proxyGithub;
+    }
+
+    public YtDlpSettings getYtDlpSettings() {
+        return ytDlpSettings;
     }
 }
