@@ -124,6 +124,20 @@
                 <artifactId>slf4j-api</artifactId>
                 <version>${slf4j.version}</version>
             </dependency>
+            <!-- Transitivas do lavaplayer 2.2.7 forcadas para versoes sem CVE conhecida:
+                 rhino 1.7.15 (CVE-2025-66453), commons-io 2.13.0 (CVE-2024-47554),
+                 org.json 20240303 (CVE-2026-59171; versao em org-json.version, e
+                 rhino-engine em rhino-engine.version). Remover quando o lavaplayer atualizar. -->
+            <dependency>
+                <groupId>org.mozilla</groupId>
+                <artifactId>rhino</artifactId>
+                <version>1.7.15.1</version>
+            </dependency>
+            <dependency>
+                <groupId>commons-io</groupId>
+                <artifactId>commons-io</artifactId>
+                <version>2.22.0</version>
+            </dependency>
             <!-- Kotlin stdlib - resolves 1.4.x/2.2.20 vs 2.2.21 conflicts -->
             <dependency>
                 <groupId>org.jetbrains.kotlin</groupId>
@@ -640,15 +654,16 @@
 
         <!-- BOM versions -->
         <!-- Jackson and slf4j match what JDA 6.7.0 is built against -->
-        <jackson-bom.version>2.22.2</jackson-bom.version>
+        <!-- 2.22.3: patch que corrige CVE-2026-89425/89407 (core) e 91776/91777 (databind) -->
+        <jackson-bom.version>2.22.3</jackson-bom.version>
         <junit-bom.version>5.14.2</junit-bom.version>
 
         <!-- Managed dependency versions -->
         <slf4j.version>2.0.19</slf4j.version>
         <kotlin-stdlib.version>2.2.21</kotlin-stdlib.version>
         <jetbrains-annotations.version>24.0.0</jetbrains-annotations.version>
-        <org-json.version>20240303</org-json.version>
-        <rhino-engine.version>1.7.15</rhino-engine.version>
+        <org-json.version>20260814</org-json.version>
+        <rhino-engine.version>1.7.15.1</rhino-engine.version>
         <lava-common.version>2.2.7</lava-common.version>
 
         <!-- Plugin versions -->
