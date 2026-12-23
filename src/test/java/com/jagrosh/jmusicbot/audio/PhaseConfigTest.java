@@ -428,4 +428,13 @@ class PhaseConfigTest
             public <T> T getUserData(Class<T> klass) { throw new UnsupportedOperationException(); }
         };
     }
+
+    @Test
+    @DisplayName("a chave do nome tem 10 dígitos hexadecimais e ignora maiúsculas e bordas")
+    void keyIgnoresCaseAndHasTenHexDigits()
+    {
+        assertTrue(PhaseConfig.key("Refrão").matches("[0-9a-f]{10}"));
+        assertEquals(PhaseConfig.key("Refrão"), PhaseConfig.key(" REFRÃO "));
+        org.junit.jupiter.api.Assertions.assertNotEquals(PhaseConfig.key("A"), PhaseConfig.key("B"));
+    }
 }

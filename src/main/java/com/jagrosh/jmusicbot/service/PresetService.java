@@ -17,8 +17,6 @@ package com.jagrosh.jmusicbot.service;
 
 import com.jagrosh.jmusicbot.audio.PhaseConfig;
 
-import java.io.IOException;
-
 /**
  * Cria, duplica, renomeia e exclui as segmentações de uma faixa. Fica fora do
  * {@link PhaseService}, que já passa das 800 linhas, porque é a única lógica de dados
@@ -34,9 +32,8 @@ public class PresetService
         if (presetName == null || presetName.isBlank())
             return "O nome do preset não pode ficar vazio.";
 
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = find(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -61,13 +58,8 @@ public class PresetService
             }
 
             track.presets.add(created);
-            config.save();
             return null;
-        }
-        catch (IOException e)
-        {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+        });
     }
 
     public String rename(String trackName, String oldName, String newName)
@@ -75,9 +67,8 @@ public class PresetService
         if (newName == null || newName.isBlank())
             return "O nome do preset não pode ficar vazio.";
 
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = find(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -91,21 +82,19 @@ public class PresetService
             if (clash != null && clash != preset)
                 return "`" + track.name + "` já tem um preset chamado `" + clash.name + "`.";
 
+            for (PhaseConfig.Folder folder : config.folders)
+                for (PhaseConfig.Item item : folder.items)
+                    if (item.pointsTo(track.name, preset.name))
+                        item.preset = name;
             preset.name = name;
-            config.save();
             return null;
-        }
-        catch (IOException e)
-        {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+        });
     }
 
     public String delete(String trackName, String presetName)
     {
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = find(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -119,12 +108,26 @@ public class PresetService
                         + "`. Apague a faixa inteira, ou crie outro preset antes.";
 
             track.presets.remove(preset);
-            config.save();
+            repointShortcuts(config, track, preset.name);
             return null;
-        }
-        catch (IOException e)
+        });
+    }
+
+    /**
+     * O atalho do preset excluído passa ao primeiro que sobrou, para a música não sumir da pasta.
+     * Se a pasta já tinha esse outro, o atalho só sai: dois iguais não serviriam para nada.
+     */
+    private static void repointShortcuts(PhaseConfig config, PhaseConfig.Track track, String deleted)
+    {
+        String first = track.presets.get(0).name;
+        for (PhaseConfig.Folder folder : config.folders)
         {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
+            boolean alreadyThere = folder.items.stream().anyMatch(i -> i.pointsTo(track.name, first));
+            if (alreadyThere)
+                folder.items.removeIf(i -> i.pointsTo(track.name, deleted));
+            else
+                folder.items.stream().filter(i -> i.pointsTo(track.name, deleted))
+                        .forEach(i -> i.preset = first);
         }
     }
 
