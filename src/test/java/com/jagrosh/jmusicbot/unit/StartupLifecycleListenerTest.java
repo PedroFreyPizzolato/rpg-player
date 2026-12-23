@@ -221,6 +221,16 @@ public class StartupLifecycleListenerTest {
         }
 
         @Test
+        @DisplayName("leaves a failed login (Bot has no JDA yet) to startBot, which shows the error")
+        void onShutdown_duringLogin_doesNotExit() {
+            when(fixture.getBot().getJDA()).thenReturn(null);
+
+            listener.onShutdown(fixture.getShutdownEvent());
+
+            verify(fixture.getBot(), never()).shutdown();
+        }
+
+        @Test
         @DisplayName("stops the Spotify login worker")
         void onShutdown_stopsSpotifyLogin() {
             SpotifyLoginListener spotifyLogin = mock(SpotifyLoginListener.class);

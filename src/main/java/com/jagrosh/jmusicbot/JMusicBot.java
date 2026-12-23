@@ -34,6 +34,7 @@ import java.io.PrintStream;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.exceptions.InvalidTokenException;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -233,8 +234,11 @@ public class JMusicBot
         {
             JDA jda = DiscordService.createJDA(config, bot, waiter, client, userInteraction);
             bot.setJDA(jda);
+            // caiu antes do setJDA: o StartupLifecycleListener deixou o encerramento para cá
+            if (jda.getStatus() == JDA.Status.SHUTDOWN)
+                bot.shutdown();
         }
-        catch(IllegalArgumentException ex)
+        catch(IllegalArgumentException | InvalidTokenException ex)
         {
             userInteraction.alert(UserInteraction.Level.ERROR, "JMusicBot",
                     "Invalid configuration. Check your token.\nConfig Location: " + config.getConfigLocation());

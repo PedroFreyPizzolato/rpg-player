@@ -141,6 +141,11 @@ public class StartupLifecycleListener extends ListenerAdapter {
     @Override
     public void onShutdown(@NotNull ShutdownEvent event) {
         spotifyLogin.shutdown();
+        // JDA ainda não entregue ao Bot: o login falhou (ex.: token inválido) e o JDA avisa antes de
+        // lançar a exceção. Encerrar aqui sairia sem mostrar o erro; o startBot mostra e encerra.
+        if (bot.getJDA() == null) {
+            return;
+        }
         bot.shutdown();
     }
 
