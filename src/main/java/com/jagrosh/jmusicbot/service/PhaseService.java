@@ -37,7 +37,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Comparator;
-import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
@@ -863,7 +862,7 @@ public class PhaseService
         return PhaseConfig.load();
     }
 
-    /** O painel de edição como mensagem nova, para os comandos de texto e slash. */
+    /** A biblioteca de fases como mensagem nova, para os comandos de texto e slash. */
     public net.dv8tion.jda.api.utils.messages.MessageCreateData buildPanelMessage()
     {
         PhaseConfig config;
@@ -876,7 +875,8 @@ public class PhaseService
             config = new PhaseConfig();
         }
         return net.dv8tion.jda.api.utils.messages.MessageCreateData.fromEditData(
-                com.jagrosh.jmusicbot.utils.PhaseMessageFormatter.buildPanel(config, -1, 0, null));
+                com.jagrosh.jmusicbot.utils.PhaseLibraryFormatter.buildLibrary(config,
+                        com.jagrosh.jmusicbot.utils.PhaseLibrary.View.HOME, null));
     }
 
     public SegmentPlayer getSegmentPlayer(Guild guild)

@@ -22,7 +22,7 @@
 - Um só `mvn` por vez: dois ao mesmo tempo disputam `target/`. O paralelismo vem do `forkCount`.
 
 **Teste da tarefa:** `mvn -o test -Dtest='<Classes>'`
-**Suíte completa:** `mvn -o test -DforkCount=4 -DreuseForks=true` (base: 1928 testes, 0 falhas, 3 ignorados)
+**Suíte completa:** `mvn -o test -DforkCount=3 -DreuseForks=true` (com mais processos, testes com prazo curto falham por falta de CPU; base: 1928 testes, 0 falhas, 3 ignorados)
 
 ## Review Focus
 

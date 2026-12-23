@@ -20,32 +20,41 @@ import com.jagrosh.jmusicbot.audio.PhaseConfig;
 import com.jagrosh.jmusicbot.audio.SegmentPlayer;
 import com.jagrosh.jmusicbot.listener.interaction.OutputAdapters;
 import com.jagrosh.jmusicbot.service.PhaseService;
+import com.jagrosh.jmusicbot.utils.PanelId;
+import com.jagrosh.jmusicbot.utils.PhaseLibrary;
+import com.jagrosh.jmusicbot.utils.PhaseLibrary.View;
+import com.jagrosh.jmusicbot.utils.PhaseLibraryFormatter;
 import com.jagrosh.jmusicbot.utils.PhaseMessageFormatter;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.events.interaction.ModalInteractionEvent;
 import net.dv8tion.jda.api.events.interaction.component.ButtonInteractionEvent;
+import net.dv8tion.jda.api.events.interaction.component.GenericComponentInteractionCreateEvent;
 import net.dv8tion.jda.api.events.interaction.component.StringSelectInteractionEvent;
 import net.dv8tion.jda.api.hooks.ListenerAdapter;
+import net.dv8tion.jda.api.interactions.callbacks.IMessageEditCallback;
 import net.dv8tion.jda.api.interactions.callbacks.IModalCallback;
 import net.dv8tion.jda.api.interactions.callbacks.IReplyCallback;
-import net.dv8tion.jda.api.modals.Modal;
+import net.dv8tion.jda.api.utils.messages.MessageEditData;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Botões, selects e modais do modo fase: controlar a reprodução e editar as segmentações
  * sem sair do Discord.
  *
- * <p>Os ids seguem {@code phase:<ação>[:<faixa>:<preset>[:<fase>]]}. Faixa, preset e fase entram
- * por índice (ver {@link PhaseMessageFormatter#buildPanel}), então o painel é sempre redesenhado
- * depois de uma alteração para os índices não ficarem velhos.
+ * <p>Os controles do player usam {@code phase:<ação>}. As telas da biblioteca e do editor levam no
+ * id o que estavam mostrando ({@link PanelId}), pelo nome e não pela posição: o painel é de todos,
+ * e o que outra pessoa excluiu enquanto isso não pode fazer esta tela editar a música errada.
  */
 public class PhaseInteractionListener extends ListenerAdapter
 {
     private static final Logger LOG = LoggerFactory.getLogger(PhaseInteractionListener.class);
+
+    private static final String GONE = "Isso não existe mais. Reabra o painel.";
 
     private final Bot bot;
 
@@ -69,13 +78,7 @@ public class PhaseInteractionListener extends ListenerAdapter
 
         switch (action)
         {
-            case "panel" -> showPanel(event, -1, null);
-            case "newtrack" -> event.replyModal(PhaseMessageFormatter.trackModal(-1, 0, null, null)).queue();
-            case "editsrc" -> openTrackModal(event, argInt(parts, 1, -1), presetArg(parts));
-            case "linksrc" -> linkCurrentSource(event, argInt(parts, 1, -1), presetArg(parts));
-            case "add" -> openPhaseModal(event, argInt(parts, 1, -1), presetArg(parts), -1);
-            case "play" -> playTrack(event, argInt(parts, 1, -1), presetArg(parts));
-
+            case "panel" -> showPanel(event);
             case "tophases" -> switchMode(event, true);
             case "tonormal" -> switchMode(event, false);
 
@@ -86,33 +89,105 @@ public class PhaseInteractionListener extends ListenerAdapter
             case "stop" -> withRefresh(event, () ->
                     phases.stop(event.getGuild(), silentOn(event)));
             case "mark" -> markHere(event);
+            default -> onPanelButton(event);
+        }
+    }
+
+    private void onPanelButton(ButtonInteractionEvent event)
+    {
+        Target target = resolve(event, event.getComponentId());
+        if (target == null)
+            return;
+        PanelId id = target.id;
+
+        switch (id.action())
+        {
+            // biblioteca
+            case "search" -> event.replyModal(PhaseLibraryFormatter.searchModal(id.view())).queue();
+            case "clear" -> showLibrary(event, target.config, new View(id.view().folder(), 0, ""), null);
+            case "page" -> showLibrary(event, target.config, new View(id.view().folder(),
+                    parseInt(id.extra(), 0), id.view().query()), null);
+            case "back" -> showLibrary(event, target.config, id.view(), null);
+            case "newtrack" -> event.replyModal(PhaseMessageFormatter.trackModal(id, null, null)).queue();
+            case "newfolder" -> event.replyModal(PhaseLibraryFormatter.folderModal(
+                    id.with("foldermodal", "in".equals(id.extra()) ? "in" : "new"), null)).queue();
+            case "renfolder" -> {
+                PhaseConfig.Folder folder = requireFolder(event, target);
+                if (folder != null)
+                    event.replyModal(PhaseLibraryFormatter.folderModal(id.with("foldermodal", "rename"),
+                            folder.name)).queue();
+            }
+            case "delfolder" -> deleteFolder(event, target, false);
+            case "delfolderok" -> deleteFolder(event, target, true);
+
+            // editor
+            case "add" -> openPhaseModal(event, target, -1);
+            case "play" -> playTrack(event, target);
+            case "editsrc" -> {
+                if (requireTrack(event, target))
+                    event.replyModal(PhaseMessageFormatter.trackModal(id, target.track.name,
+                            target.track.identifier())).queue();
+            }
+            case "linksrc" -> linkCurrentSource(event, target);
+            case "editor" -> {
+                if (requireTrack(event, target))
+                    showEditor(event, target.track, target.preset, id.view(), null);
+            }
+            case "folders" -> {
+                if (requirePreset(event, target))
+                    event.editMessage(PhaseLibraryFormatter.buildFolderPicker(target.config, target.track,
+                            target.preset, id.view(), parseInt(id.extra(), 0), null)).queue();
+            }
+            case "deltrack" -> {
+                if (requireTrack(event, target))
+                    event.editMessage(PhaseLibraryFormatter.buildDeleteTrackConfirm(target.config,
+                            target.track, target.preset, id.view())).queue();
+            }
+            case "deltrackok" -> deleteTrack(event, target);
             default -> { }
         }
     }
 
-    private void playTrack(ButtonInteractionEvent event, int trackIndex, int presetIndex)
+    private void deleteTrack(ButtonInteractionEvent event, Target target)
     {
-        PhaseConfig config = load(event);
-        if (config == null)
+        if (!requireTrack(event, target))
             return;
-        if (trackIndex < 0 || trackIndex >= config.tracks.size())
+        // se ela estiver tocando, segue até alguém parar: o player tem a própria cópia das fases
+        String error = bot.getPhaseService().deleteTrack(target.track.name);
+        if (error != null)
+            reply(event, error);
+        else
+            showLibrary(event, target.id.view(), "Música excluída.");
+    }
+
+    /** Pasta vazia não tem o que perder, então some sem perguntar. */
+    private void deleteFolder(ButtonInteractionEvent event, Target target, boolean confirmed)
+    {
+        PhaseConfig.Folder folder = requireFolder(event, target);
+        if (folder == null)
+            return;
+        if (!confirmed && !folder.items.isEmpty())
         {
-            reply(event, "Essa faixa não existe mais.");
+            event.editMessage(PhaseLibraryFormatter.buildDeleteFolderConfirm(folder, target.id.view())).queue();
             return;
         }
-        if (!inSameVoiceChannel(event))
-            return;
+        String error = bot.getFolderService().delete(folder.name);
+        if (error != null)
+            reply(event, error);
+        else
+            showLibrary(event, View.HOME, "Pasta apagada. As músicas continuam aqui.");
+    }
 
-        PhaseConfig.Track track = config.tracks.get(trackIndex);
-        PhaseConfig.Preset preset = requirePreset(event, track, presetIndex);
-        if (preset == null)
+    private void playTrack(ButtonInteractionEvent event, Target target)
+    {
+        if (!requirePreset(event, target) || !inSameVoiceChannel(event))
             return;
 
         event.deferReply(true).queue();
         // o painel não resolve a faixa no lavaplayer, então não tem a duração que um preset
         // vazio precisaria para tocar a música inteira
         bot.getPhaseService().startAt(event.getGuild(), event.getChannel(),
-                new PhaseConfig.Segmentation(track, preset), 0, 0,
+                new PhaseConfig.Segmentation(target.track, target.preset), 0, 0,
                 OutputAdapters.forPhaseDeferred(event));
     }
 
@@ -158,10 +233,9 @@ public class PhaseInteractionListener extends ListenerAdapter
         return playing == null ? null : bot.getPhaseService().findMatchingPhases(playing);
     }
 
-    private void linkCurrentSource(ButtonInteractionEvent event, int trackIndex, int presetIndex)
+    private void linkCurrentSource(ButtonInteractionEvent event, Target target)
     {
-        PhaseConfig config = load(event);
-        if (config == null || !validTrack(event, config, trackIndex))
+        if (!requireTrack(event, target))
             return;
 
         var handler = (com.jagrosh.jmusicbot.audio.AudioHandler)
@@ -173,14 +247,13 @@ public class PhaseInteractionListener extends ListenerAdapter
             return;
         }
 
-        String trackName = config.tracks.get(trackIndex).name;
-        String error = bot.getPhaseService().linkCurrentSource(trackName, playing);
+        String error = bot.getPhaseService().linkCurrentSource(target.track.name, playing);
         if (error != null)
         {
             reply(event, error);
             return;
         }
-        refreshPanel(event, trackIndex, presetIndex, "Fonte atual vinculada.");
+        showEditor(event, target, "Fonte atual vinculada.");
     }
 
     private void markHere(ButtonInteractionEvent event)
@@ -210,8 +283,6 @@ public class PhaseInteractionListener extends ListenerAdapter
 
         switch (action)
         {
-            case "selecttrack" -> selectTrack(event, value);
-            case "selectpreset" -> selectPreset(event, argInt(parts, 1, -1), presetArg(parts), value);
             case "switchpreset" -> {
                 if (inSameVoiceChannel(event))
                 {
@@ -220,53 +291,111 @@ public class PhaseInteractionListener extends ListenerAdapter
                             value, OutputAdapters.forPhaseDeferred(event));
                 }
             }
-            case "editphase" -> openPhaseModal(event, argInt(parts, 1, -1), presetArg(parts),
-                    parseInt(value, -1));
-            case "delphase" -> deletePhase(event, argInt(parts, 1, -1), presetArg(parts),
-                    parseInt(value, -1));
             case "jump" -> jumpToPhase(event, parseInt(value, -1));
             case "markto" -> applyMark(event, argLong(parts, 1, -1), value);
+            default -> onPanelSelect(event, value);
+        }
+    }
+
+    private void onPanelSelect(StringSelectInteractionEvent event, String value)
+    {
+        Target target = resolve(event, event.getComponentId());
+        if (target == null)
+            return;
+        View view = target.id.view();
+
+        switch (target.id.action())
+        {
+            case "folder" -> {
+                if (value.startsWith(PhaseLibraryFormatter.MORE_FOLDERS))
+                    event.editMessage(PhaseLibraryFormatter.buildLibrary(target.config, view, parseInt(
+                            value.substring(PhaseLibraryFormatter.MORE_FOLDERS.length()), 0), null)).queue();
+                else
+                    showLibrary(event, target.config, new View(value, 0, view.query()), null);
+            }
+            case "open" -> {
+                String[] pair = value.split(":", 2);
+                String preset = pair.length < 2 || PhaseLibraryFormatter.NO_PRESET.equals(pair[1])
+                        ? "" : pair[1];
+                Target chosen = resolve(event, new PanelId("open", "", pair[0], preset, view).encode());
+                if (chosen != null)
+                    showEditor(event, chosen, null);
+            }
+            case "selectpreset" -> selectPreset(event, target, value);
+            case "editphase" -> openPhaseModal(event, target, parseInt(value, -1));
+            case "delphase" -> deletePhase(event, target, parseInt(value, -1));
+            case "setfolders" -> setFolders(event, target);
             default -> { }
         }
     }
 
-    private void selectTrack(StringSelectInteractionEvent event, String value)
+    /**
+     * As pastas mostradas saem do próprio select, e não da página: se alguém criou uma pasta com
+     * esta tela aberta, a página já é outra, e desmarcaria uma pasta que ninguém viu.
+     */
+    private void setFolders(StringSelectInteractionEvent event, Target target)
     {
-        // trocar de faixa recomeça no primeiro preset: o índice em exibição era da outra faixa
-        refreshPanel(event, parseInt(value, -1), 0, null);
+        if (!requirePreset(event, target))
+            return;
+        List<String> shown = folderNames(target.config,
+                event.getComponent().getOptions().stream().map(option -> option.getValue()).toList());
+        String error = bot.getFolderService().setMembership(target.track.name, target.preset.name, shown,
+                folderNames(target.config, event.getValues()));
+        PhaseConfig fresh = error == null ? load(event) : null;
+        if (error != null)
+            reply(event, error);
+        else if (fresh != null)
+            event.editMessage(PhaseLibraryFormatter.buildFolderPicker(fresh, target.track, target.preset,
+                    target.id.view(), parseInt(target.id.extra(), 0), "Pastas atualizadas.")).queue();
     }
 
-    /** Pelo mesmo motivo, as três últimas opções da lista de presets são comandos, não presets. */
-    private void selectPreset(StringSelectInteractionEvent event, int trackIndex, int presetIndex,
-                              String value)
+    private static List<String> folderNames(PhaseConfig config, List<String> keys)
     {
-        PhaseConfig config = load(event);
-        if (config == null || !validTrack(event, config, trackIndex))
+        return keys.stream().map(config::folderByKey).filter(Objects::nonNull)
+                .map(folder -> folder.name).toList();
+    }
+
+    /** As três últimas opções da lista de presets são comandos, não presets. */
+    private void selectPreset(StringSelectInteractionEvent event, Target target, String value)
+    {
+        if (!requireTrack(event, target))
             return;
-        PhaseConfig.Track track = config.tracks.get(trackIndex);
+        PhaseConfig.Track track = target.track;
 
         switch (value)
         {
-            case "new" -> event.replyModal(PhaseMessageFormatter.presetModal(trackIndex,
-                    presetIndex, null, presetNames(track))).queue();
+            case "new" -> event.replyModal(PhaseMessageFormatter.presetModal(target.id, null,
+                    presetNames(track))).queue();
             case "rename" -> {
-                PhaseConfig.Preset preset = requirePreset(event, track, presetIndex);
-                if (preset != null)
-                    event.replyModal(PhaseMessageFormatter.presetModal(trackIndex, presetIndex,
-                            preset.name, List.of())).queue();
+                if (requirePreset(event, target))
+                    event.replyModal(PhaseMessageFormatter.presetModal(target.id, target.preset.name,
+                            List.of())).queue();
             }
             case "delete" -> {
-                PhaseConfig.Preset preset = requirePreset(event, track, presetIndex);
-                if (preset == null)
+                if (!requirePreset(event, target))
                     return;
-                String error = bot.getPresetService().delete(track.name, preset.name);
+                int shortcuts = target.config.foldersWith(track.name, target.preset.name).size();
+                String error = bot.getPresetService().delete(track.name, target.preset.name);
                 if (error != null)
+                {
                     reply(event, error);
-                else
-                    // o preset em exibição deixou de existir; sobra o primeiro dos que ficaram
-                    refreshPanel(event, trackIndex, 0, "Preset excluído.");
+                    return;
+                }
+                // o preset em exibição deixou de existir; sobra o primeiro dos que ficaram
+                PhaseConfig fresh = load(event);
+                PhaseConfig.Track left = fresh == null ? null : fresh.track(track.name);
+                if (left != null)
+                    showEditor(event, left, left.presetAt(0), target.id.view(), "Preset excluído."
+                            + (shortcuts == 0 ? "" : " Em " + shortcuts + " pasta(s) a música agora usa \""
+                                    + left.presetAt(0).name + "\"."));
             }
-            default -> refreshPanel(event, trackIndex, parseInt(value, 0), null);
+            default -> {
+                PhaseConfig.Preset chosen = track.presetByKey(value);
+                if (chosen == null)
+                    reply(event, GONE);
+                else
+                    showEditor(event, track, chosen, target.id.view(), null);
+            }
         }
     }
 
@@ -287,24 +416,18 @@ public class PhaseInteractionListener extends ListenerAdapter
                 player.getSegmentation(), phaseIndex, 0, OutputAdapters.forPhaseDeferred(event));
     }
 
-    private void deletePhase(StringSelectInteractionEvent event, int trackIndex, int presetIndex,
-                             int phaseIndex)
+    private void deletePhase(StringSelectInteractionEvent event, Target target, int phaseIndex)
     {
-        PhaseConfig config = load(event);
-        if (config == null || !validTrack(event, config, trackIndex))
+        if (!requirePreset(event, target))
             return;
-
-        PhaseConfig.Track track = config.tracks.get(trackIndex);
-        String trackName = track.name;
-        String error = bot.getPhaseService().deletePhase(trackName, presetName(track, presetIndex),
-                phaseIndex);
+        String error = bot.getPhaseService().deletePhase(target.track.name, target.preset.name, phaseIndex);
         if (error != null)
         {
             reply(event, error);
             return;
         }
-        bot.getPhaseService().reloadIfPlaying(event.getGuild(), trackName, event.getChannel());
-        refreshPanel(event, trackIndex, presetIndex, "Fase excluída.");
+        bot.getPhaseService().reloadIfPlaying(event.getGuild(), target.track.name, event.getChannel());
+        showEditor(event, target, "Fase excluída.");
     }
 
     private void applyMark(StringSelectInteractionEvent event, long positionMs, String target)
@@ -336,196 +459,207 @@ public class PhaseInteractionListener extends ListenerAdapter
     @Override
     public void onModalInteraction(ModalInteractionEvent event)
     {
-        String id = event.getModalId();
-        if (!id.startsWith(PhaseMessageFormatter.PREFIX) || event.getGuild() == null)
+        if (!event.getModalId().startsWith(PhaseMessageFormatter.PREFIX) || event.getGuild() == null)
+            return;
+        Target target = resolve(event, event.getModalId());
+        if (target == null)
             return;
 
-        String[] parts = id.substring(PhaseMessageFormatter.PREFIX.length()).split(":");
-        PhaseConfig config = load(event);
-        if (config == null)
-            return;
-
-        if ("trackmodal".equals(parts[0]))
+        switch (target.id.action())
         {
-            int trackIndex = argInt(parts, 1, -1);
-            PhaseConfig.Track original = trackIndex >= 0 && trackIndex < config.tracks.size()
-                    ? config.tracks.get(trackIndex) : null;
-            PhaseConfig.Preset preset = original == null ? null : original.presetAt(presetArg(parts));
-            String name = field(event, "name");
-            String error = bot.getPhaseService().saveTrack(original == null ? null : original.name,
-                    name, field(event, "source"));
-            if (error != null)
-            {
-                reply(event, error);
-                return;
-            }
-            refreshPanelInPlace(event, name, preset == null ? null : preset.name, "Faixa salva.");
-            return;
+            case "searchmodal" -> showLibrary(event, target.config, new View(target.id.view().folder(), 0,
+                    PhaseLibrary.cleanQuery(field(event, "query"))), null);
+            case "foldermodal" -> saveFolder(event, target);
+            case "trackmodal" -> saveTrack(event, target);
+            case "phasemodal" -> savePhase(event, target);
+            case "presetmodal" -> savePreset(event, target);
+            default -> { }
         }
+    }
 
-        if ("phasemodal".equals(parts[0]))
+    private void saveFolder(ModalInteractionEvent event, Target target)
+    {
+        String name = field(event, "name");
+        View view = target.id.view();
+        switch (target.id.extra())
         {
-            int trackIndex = argInt(parts, 1, -1);
-            int phaseIndex = argInt(parts, 3, -1);
-            if (!validTrack(event, config, trackIndex))
-                return;
-
-            PhaseConfig.Track track = config.tracks.get(trackIndex);
-            String trackName = track.name;
-            String preset = presetName(track, presetArg(parts));
-            String error = bot.getPhaseService().savePhase(trackName, preset,
-                    phaseIndex, field(event, "name"), field(event, "start"), field(event, "end"),
-                    field(event, "fade"));
-            if (error != null)
-            {
-                reply(event, error);
-                return;
-            }
-            bot.getPhaseService().reloadIfPlaying(event.getGuild(), trackName, event.getChannel());
-            refreshPanelInPlace(event, trackName, preset, "Fase salva.");
-            return;
-        }
-
-        if ("presetmodal".equals(parts[0]))
-        {
-            int trackIndex = argInt(parts, 1, -1);
-            if (!validTrack(event, config, trackIndex))
-                return;
-
-            PhaseConfig.Track track = config.tracks.get(trackIndex);
-            String name = field(event, "name");
-            String error;
-            // a ação vem no id do modal, não da ausência do campo "copiar de": campo opcional
-            // vazio pode voltar como string vazia, e aí criar viraria renomear em silêncio
-            if ("rename".equals(argText(parts, 3)))
-            {
-                PhaseConfig.Preset preset = requirePreset(event, track, presetArg(parts));
-                if (preset == null)
+            case "rename" -> {
+                PhaseConfig.Folder folder = requireFolder(event, target);
+                if (folder == null)
                     return;
-                error = bot.getPresetService().rename(track.name, preset.name, name);
+                String error = bot.getFolderService().rename(folder.name, name);
+                if (error != null)
+                    reply(event, error);
+                else
+                    showLibrary(event, new View(PhaseConfig.key(name), view.page(), view.query()),
+                            "Pasta renomeada.");
             }
-            else
-            {
-                error = bot.getPresetService().create(track.name, name, copyFromSelection(event));
+            case "in" -> {
+                if (!requirePreset(event, target))
+                    return;
+                String error = bot.getFolderService().create(name, target.track.name, target.preset.name);
+                PhaseConfig fresh = error == null ? load(event) : null;
+                if (error != null)
+                    reply(event, error);
+                else if (fresh != null)
+                    event.editMessage(PhaseLibraryFormatter.buildFolderPicker(fresh, target.track,
+                            target.preset, view, PhaseLibrary.pageOfFolder(fresh, PhaseConfig.key(name),
+                                    PhaseMessageFormatter.MAX_SELECT_OPTIONS),
+                            "Pasta criada, já com esta música.")).queue();
             }
-            if (error != null)
-            {
-                reply(event, error);
-                return;
+            default -> {
+                String error = bot.getFolderService().create(name, null, null);
+                if (error != null)
+                    reply(event, error);
+                else
+                    showLibrary(event, new View(PhaseConfig.key(name), 0, ""), "Pasta criada.");
             }
-            // criar e renomear terminam no preset que acabou de receber esse nome
-            refreshPanelInPlace(event, track.name, name, "Preset salvo.");
         }
+    }
+
+    private void saveTrack(ModalInteractionEvent event, Target target)
+    {
+        boolean creating = "new".equals(target.id.extra());
+        if (!creating && !requireTrack(event, target))
+            return;
+        String name = field(event, "name");
+        String error = bot.getPhaseService().saveTrack(creating ? null : target.track.name, name,
+                field(event, "source"));
+        if (error != null)
+            reply(event, error);
+        else
+            showSaved(event, name, target.preset == null ? null : target.preset.name, target, "Faixa salva.");
+    }
+
+    private void savePhase(ModalInteractionEvent event, Target target)
+    {
+        if (!requirePreset(event, target))
+            return;
+        String error = bot.getPhaseService().savePhase(target.track.name, target.preset.name,
+                parseInt(target.id.extra(), -1), field(event, "name"), field(event, "start"),
+                field(event, "end"), field(event, "fade"));
+        if (error != null)
+        {
+            reply(event, error);
+            return;
+        }
+        bot.getPhaseService().reloadIfPlaying(event.getGuild(), target.track.name, event.getChannel());
+        showSaved(event, target.track.name, target.preset.name, target, "Fase salva.");
+    }
+
+    private void savePreset(ModalInteractionEvent event, Target target)
+    {
+        // a ação vem no id do modal, não da ausência do campo "copiar de": campo opcional
+        // vazio pode voltar como string vazia, e aí criar viraria renomear em silêncio
+        boolean renaming = "rename".equals(target.id.extra());
+        if (renaming ? !requirePreset(event, target) : !requireTrack(event, target))
+            return;
+        String name = field(event, "name");
+        String error = renaming
+                ? bot.getPresetService().rename(target.track.name, target.preset.name, name)
+                : bot.getPresetService().create(target.track.name, name, copyFromSelection(event));
+        if (error != null)
+            reply(event, error);
+        else
+            // criar e renomear terminam no preset que acabou de receber esse nome
+            showSaved(event, target.track.name, name, target, "Preset salvo.");
     }
 
     /**
-     * Reabre o painel na mesma mensagem que originou o modal (o Discord repassa qual foi),
-     * já com a faixa e o preset que acabaram de mudar selecionados — em vez de mandar uma
-     * confirmação solta e deixar o painel velho, sem atualizar, parado no chat.
-     *
-     * <p>Faixa e preset voltam pelo nome, não pelo índice, porque a gravação acabou de mexer nos
-     * dois: criar acrescenta ao fim e renomear troca o nome, então o índice que veio no modal
-     * apontaria para o preset errado.
+     * Redesenha o editor depois de uma gravação que pode ter trocado o nome da faixa ou do
+     * preset: por isso os dois voltam pelo nome recém-gravado, não pelo que estava no id.
      */
-    private void refreshPanelInPlace(ModalInteractionEvent event, String trackName, String presetName,
-                                     String notice)
+    private void showSaved(ModalInteractionEvent event, String trackName, String presetName,
+                           Target target, String notice)
     {
         PhaseConfig fresh = load(event);
-        if (fresh == null)
+        PhaseConfig.Track track = fresh == null ? null : fresh.track(trackName.trim());
+        if (track == null)
             return;
-        int trackIndex = fresh.indexOfName(trackName);
-        event.editMessage(PhaseMessageFormatter.buildPanel(fresh, trackIndex,
-                indexOfPreset(fresh, trackIndex, presetName), notice)).queue();
+        PhaseConfig.Preset preset = presetName == null ? null : track.preset(presetName.trim());
+        showEditor(event, track, preset == null ? track.presetAt(0) : preset, target.id.view(), notice);
     }
 
-    /** Onde o preset ficou depois da gravação; 0 (o primeiro) quando não dá para reencontrá-lo. */
-    private static int indexOfPreset(PhaseConfig config, int trackIndex, String presetName)
+    private <T extends IReplyCallback & IModalCallback> void openPhaseModal(T event, Target target,
+                                                                            int phaseIndex)
     {
-        if (trackIndex < 0 || trackIndex >= config.tracks.size() || presetName == null)
-            return 0;
-        List<PhaseConfig.Preset> presets = config.tracks.get(trackIndex).presets;
-        for (int i = 0; i < presets.size(); i++)
-            if (presets.get(i).name != null && presets.get(i).name.equalsIgnoreCase(presetName.trim()))
-                return i;
-        return 0;
-    }
-
-    private <T extends IReplyCallback & IModalCallback> void openPhaseModal(T event, int trackIndex,
-                                                                            int presetIndex, int phaseIndex)
-    {
-        PhaseConfig config = load(event);
-        if (config == null || !validTrack(event, config, trackIndex))
+        if (!requirePreset(event, target))
             return;
-
-        PhaseConfig.Track track = config.tracks.get(trackIndex);
-        PhaseConfig.Preset preset = requirePreset(event, track, presetIndex);
-        if (preset == null)
-            return;
-        List<PhaseConfig.Phase> phases = preset.phases;
+        List<PhaseConfig.Phase> phases = target.preset.phases;
         PhaseConfig.Phase existing = phaseIndex >= 0 && phaseIndex < phases.size()
                 ? phases.get(phaseIndex) : null;
 
         // fase nova já vem sugerida logo depois da última, que é o caso comum
         double suggestedStart = phases.isEmpty() ? 0 : phases.get(phases.size() - 1).end;
-        Modal modal = PhaseMessageFormatter.phaseModal(trackIndex, presetIndex, phaseIndex, existing,
-                suggestedStart, suggestedStart + 60);
-        event.replyModal(modal).queue();
-    }
-
-    private void openTrackModal(ButtonInteractionEvent event, int trackIndex, int presetIndex)
-    {
-        PhaseConfig config = load(event);
-        if (config == null || !validTrack(event, config, trackIndex))
-            return;
-
-        PhaseConfig.Track track = config.tracks.get(trackIndex);
-        event.replyModal(PhaseMessageFormatter.trackModal(trackIndex, presetIndex, track.name,
-                track.identifier())).queue();
+        event.replyModal(PhaseMessageFormatter.phaseModal(target.id, phaseIndex, existing,
+                suggestedStart, suggestedStart + 60)).queue();
     }
 
     // ── painel ───────────────────────────────────────────────────────────────
 
     /**
-     * Primeira abertura: mensagem efêmera nova, só para quem clicou.
-     *
-     * <p>{@code trackIndex} negativo pede pra detectar sozinho: se a faixa (ou fase) que já
-     * está tocando bate com alguma cadastrada, o painel abre nela em vez da tela vazia de
-     * "escolha uma faixa" — evita ter que procurar de novo o que você acabou de ouvir.
+     * Primeira abertura: mensagem efêmera nova, só para quem clicou. Se o que está tocando é uma
+     * música cadastrada, abre nela, e no preset que toca; senão, na biblioteca.
      */
-    private void showPanel(ButtonInteractionEvent event, int trackIndex, String notice)
+    private void showPanel(ButtonInteractionEvent event)
     {
         PhaseConfig config = load(event);
         if (config == null)
             return;
-        if (trackIndex < 0)
-            trackIndex = detectCurrentTrackIndex(event.getGuild(), config);
         event.reply(net.dv8tion.jda.api.utils.messages.MessageCreateData.fromEditData(
-                        PhaseMessageFormatter.buildPanel(config, trackIndex, 0, notice)))
+                        currentScreen(event.getGuild(), config)))
                 .setEphemeral(true).queue();
     }
 
-    private int detectCurrentTrackIndex(Guild guild, PhaseConfig config)
+    private static MessageEditData currentScreen(Guild guild, PhaseConfig config)
     {
         var handler = (com.jagrosh.jmusicbot.audio.AudioHandler) guild.getAudioManager().getSendingHandler();
-        if (handler == null)
-            return -1;
+        SegmentPlayer segments = handler == null ? null : handler.getSegmentPlayer();
+        PhaseConfig.Track track = null;
+        PhaseConfig.Preset preset = null;
 
-        SegmentPlayer segments = handler.getSegmentPlayer();
         if (segments != null)
-            return config.indexOfName(segments.getSegmentation().trackName());
+        {
+            track = config.track(segments.getSegmentation().trackName());
+            preset = track == null ? null : track.preset(segments.getSegmentation().presetName());
+        }
+        else if (handler != null && handler.getPlayer().getPlayingTrack() != null)
+        {
+            int index = config.indexMatchingPlayback(handler.getPlayer().getPlayingTrack());
+            track = index < 0 ? null : config.tracks.get(index);
+        }
 
-        var playing = handler.getPlayer().getPlayingTrack();
-        return playing == null ? -1 : config.indexMatchingPlayback(playing);
+        if (track == null || track.name == null)
+            return PhaseLibraryFormatter.buildLibrary(config, View.HOME, null);
+        return PhaseMessageFormatter.buildPanel(track,
+                preset == null ? track.presetAt(0) : preset, View.HOME, null);
     }
 
-    /** Redesenha o painel já aberto (o índice das faixas pode ter mudado). */
-    private void refreshPanel(net.dv8tion.jda.api.events.interaction.component.GenericComponentInteractionCreateEvent event,
-                              int trackIndex, int presetIndex, String notice)
+    private void showLibrary(IMessageEditCallback event, PhaseConfig config, View view, String notice)
     {
-        PhaseConfig config = load(event);
-        if (config == null)
-            return;
-        event.editMessage(PhaseMessageFormatter.buildPanel(config, trackIndex, presetIndex, notice)).queue();
+        event.editMessage(PhaseLibraryFormatter.buildLibrary(config, view, notice)).queue();
+    }
+
+    /** Relê o arquivo: para depois de uma gravação. */
+    private <T extends IReplyCallback & IMessageEditCallback> void showLibrary(T event, View view, String notice)
+    {
+        PhaseConfig fresh = load(event);
+        if (fresh != null)
+            showLibrary(event, fresh, view, notice);
+    }
+
+    private void showEditor(IMessageEditCallback event, PhaseConfig.Track track, PhaseConfig.Preset preset,
+                            View view, String notice)
+    {
+        event.editMessage(PhaseMessageFormatter.buildPanel(track, preset, view, notice)).queue();
+    }
+
+    /** Relê o arquivo e redesenha o editor na mesma faixa e no mesmo preset. */
+    private void showEditor(GenericComponentInteractionCreateEvent event, Target target, String notice)
+    {
+        Target fresh = resolve(event, target.id.encode());
+        if (fresh != null && requireTrack(event, fresh))
+            showEditor(event, fresh.track, fresh.preset, fresh.id.view(), notice);
     }
 
     /** Executa a ação e redesenha o now-playing do modo fase por cima do botão clicado. */
@@ -542,7 +676,7 @@ public class PhaseInteractionListener extends ListenerAdapter
                 : handler.getNoMusicPlaying(event.getJDA());
         if (message == null || event.isAcknowledged())
             return;
-        event.editMessage(net.dv8tion.jda.api.utils.messages.MessageEditData.fromCreateData(message)).queue();
+        event.editMessage(MessageEditData.fromCreateData(message)).queue();
     }
 
     // ── util ─────────────────────────────────────────────────────────────────
@@ -562,49 +696,70 @@ public class PhaseInteractionListener extends ListenerAdapter
     }
 
     /**
-     * O preset que o painel estava mostrando, lido do id do componente que disparou a interação.
-     * Componente sem esse pedaço (ou com lixo no lugar) cai no primeiro preset.
+     * O que o componente clicado estava mostrando, já conferido contra o arquivo de agora.
+     * {@code track} e {@code preset} são null quando a tela não tinha nenhum.
      */
-    private static int presetArg(String[] parts)
+    private record Target(PanelId id, PhaseConfig config, PhaseConfig.Track track, PhaseConfig.Preset preset)
     {
-        return Math.max(0, argInt(parts, 2, 0));
     }
 
     /**
-     * Nome do preset em que o painel edita. Faixa sem preset devolve null de propósito — o
-     * {@code PhaseService} já tem a mensagem certa para esse caso.
+     * Null depois de avisar, quando a tela é de uma versão antiga do bot ou mostra uma faixa ou
+     * preset que não existe mais. "Voltar" passa mesmo assim: só depende da biblioteca.
      */
-    private static String presetName(PhaseConfig.Track track, int presetIndex)
+    private Target resolve(IReplyCallback event, String componentId)
     {
-        PhaseConfig.Preset preset = track.presetAt(presetIndex);
-        return preset == null ? null : preset.name;
+        PanelId id = PanelId.decode(componentId);
+        if (id == null)
+        {
+            reply(event, GONE);
+            return null;
+        }
+        PhaseConfig config = load(event);
+        if (config == null)
+            return null;
+
+        PhaseConfig.Track track = config.trackByKey(id.track());
+        PhaseConfig.Preset preset = track == null ? null : track.presetByKey(id.preset());
+        boolean stale = !id.track().isEmpty() && track == null || !id.preset().isEmpty() && preset == null;
+        if (stale && !"back".equals(id.action()))
+        {
+            reply(event, GONE);
+            return null;
+        }
+        return new Target(id, config, track, preset);
+    }
+
+    private static boolean requireTrack(IReplyCallback event, Target target)
+    {
+        if (target.track == null)
+            reply(event, GONE);
+        return target.track != null;
+    }
+
+    /** Faixa sem preset nenhum só existe herdada do painel antigo, sem segmentação alguma. */
+    private static boolean requirePreset(IReplyCallback event, Target target)
+    {
+        if (!requireTrack(event, target))
+            return false;
+        if (target.preset == null)
+            reply(event, "`" + target.track.name + "` não tem nenhum preset. Crie um em **➕ Novo preset**,"
+                    + " na lista de presets do painel.");
+        return target.preset != null;
+    }
+
+    private static PhaseConfig.Folder requireFolder(IReplyCallback event, Target target)
+    {
+        PhaseConfig.Folder folder = target.config.folderByKey(target.id.view().folder());
+        if (folder == null)
+            reply(event, GONE);
+        return folder;
     }
 
     /** Opções do select "Copiar de", no modal de criar preset. */
     private static List<String> presetNames(PhaseConfig.Track track)
     {
         return track.presets.stream().map(p -> p.name).toList();
-    }
-
-    /**
-     * O preset em exibição, ou null depois de avisar que não há nenhum — o que só acontece com
-     * faixa herdada do painel antigo, que a migração deixou sem segmentação alguma.
-     */
-    private PhaseConfig.Preset requirePreset(IReplyCallback event, PhaseConfig.Track track, int presetIndex)
-    {
-        PhaseConfig.Preset preset = track.presetAt(presetIndex);
-        if (preset == null)
-            reply(event, "`" + track.name + "` não tem nenhum preset. Crie um em **➕ Novo preset**,"
-                    + " na lista de presets do painel.");
-        return preset;
-    }
-
-    private boolean validTrack(IReplyCallback event, PhaseConfig config, int trackIndex)
-    {
-        if (trackIndex >= 0 && trackIndex < config.tracks.size())
-            return true;
-        reply(event, "Essa faixa não existe mais. Reabra o painel.");
-        return false;
     }
 
     private boolean inSameVoiceChannel(IReplyCallback event)
@@ -670,16 +825,6 @@ public class PhaseInteractionListener extends ListenerAdapter
                 reply(event, content);
             }
         };
-    }
-
-    private static int argInt(String[] parts, int index, int fallback)
-    {
-        return index < parts.length ? parseInt(parts[index], fallback) : fallback;
-    }
-
-    private static String argText(String[] parts, int index)
-    {
-        return index < parts.length ? parts[index] : null;
     }
 
     private static long argLong(String[] parts, int index, long fallback)

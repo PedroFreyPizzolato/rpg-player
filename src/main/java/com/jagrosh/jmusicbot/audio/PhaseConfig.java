@@ -318,15 +318,6 @@ public class PhaseConfig
         return -1;
     }
 
-    /** Índice da faixa pelo nome exato — para quando já se sabe qual {@link Track} é (modo fase). */
-    public int indexOfName(String name)
-    {
-        for (int i = 0; i < tracks.size(); i++)
-            if (tracks.get(i).name != null && tracks.get(i).name.equalsIgnoreCase(name))
-                return i;
-        return -1;
-    }
-
     private static boolean matchesSource(String source, String uri, String identifier)
     {
         if (uri != null && normalizePath(source).equals(normalizePath(uri)))

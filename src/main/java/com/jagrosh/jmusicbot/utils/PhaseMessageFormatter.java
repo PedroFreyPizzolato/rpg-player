@@ -20,6 +20,7 @@ import com.jagrosh.jmusicbot.audio.AudioHandler;
 import com.jagrosh.jmusicbot.audio.NowPlayingInfo;
 import com.jagrosh.jmusicbot.audio.PhaseConfig;
 import com.jagrosh.jmusicbot.audio.SegmentPlayer;
+import com.jagrosh.jmusicbot.utils.PhaseLibrary.View;
 import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
@@ -178,40 +179,29 @@ public class PhaseMessageFormatter
     }
 
     /**
-     * O painel do editor. As faixas e os presets são referenciados pelo índice no arquivo, não
-     * pelo nome: o id de componente do Discord tem 100 caracteres e nome de faixa pode passar
-     * disso (ou conter o separador). O painel é redesenhado depois de cada alteração, então o
-     * índice nunca fica velho na prática.
+     * O editor de uma faixa. Faixa, preset e o lugar da biblioteca de onde se veio viajam no id
+     * de cada componente ({@link PanelId}); {@code preset} é null na faixa que não tem nenhum.
      */
-    public static MessageEditData buildPanel(PhaseConfig config, int selectedTrack, int selectedPreset,
+    public static MessageEditData buildPanel(PhaseConfig.Track track, PhaseConfig.Preset preset, View view,
                                              String notice)
     {
         EmbedBuilder eb = new EmbedBuilder();
-        eb.setTitle("🎬 Segmentações");
-
-        PhaseConfig.Track track = selectedTrack >= 0 && selectedTrack < config.tracks.size()
-                ? config.tracks.get(selectedTrack)
-                : null;
-        // um índice velho cai no primeiro preset, então o painel e os ids que ele monta precisam
-        // concordar sobre qual preset é esse — daí o índice sair do objeto já resolvido
-        PhaseConfig.Preset preset = track == null ? null : track.presetAt(selectedPreset);
-        int presetIndex = preset == null ? 0 : track.presets.indexOf(preset);
-
-        if (config.tracks.isEmpty())
-            eb.setDescription("Nenhuma faixa cadastrada ainda. Use **➕ Nova faixa**, na lista de"
-                    + " faixas, para criar a primeira: informe o nome e a URL (ou caminho do arquivo).");
-        else if (track == null)
-            eb.setDescription("Escolha uma faixa abaixo para ver e editar as fases dela.");
-        else
-            eb.setDescription(describeTrack(track, preset, presetIndex));
-
+        eb.setTitle("🎬 " + cut(track.name, 200));
+        eb.setDescription(describeTrack(track, preset, track.presets.indexOf(preset)));
         if (notice != null && !notice.isEmpty())
             eb.setFooter(notice);
 
         MessageEditBuilder mb = new MessageEditBuilder();
         mb.setEmbeds(eb.build());
-        mb.setComponents(panelComponents(config, selectedTrack, track, preset, presetIndex));
+        mb.setComponents(panelComponents(track, preset, view));
         return mb.build();
+    }
+
+    /** Faixa, preset e lugar da biblioteca, sem ação: cada componente põe a sua. */
+    static PanelId scope(PhaseConfig.Track track, PhaseConfig.Preset preset, View view)
+    {
+        return new PanelId("", "", PhaseConfig.key(track.name),
+                preset == null ? "" : PhaseConfig.key(preset.name), view);
     }
 
     private static String describeTrack(PhaseConfig.Track track, PhaseConfig.Preset preset, int presetIndex)
@@ -270,78 +260,52 @@ public class PhaseMessageFormatter
     }
 
     /**
-     * As cinco linhas do painel. O Discord só aceita cinco {@code ActionRow} por mensagem, e
-     * faixa escolhida já ocupa as cinco — por isso as ações de preset viajam como opções no fim
-     * do próprio select, em vez de virarem uma sexta linha de botões. "Nova faixa" é a exceção:
-     * é botão porque cabe no lugar do "Atualizar" que ele substituiu (cada interação já
-     * redesenha o painel sozinho, então um botão só de atualizar tinha pouca serventia).
+     * As cinco linhas do editor, que é tudo o que o Discord aceita. Por isso as ações de preset
+     * viajam como opções no fim do próprio select, em vez de virarem uma sexta linha, e escolher
+     * outra faixa fica na biblioteca.
      */
-    private static List<ActionRow> panelComponents(PhaseConfig config, int trackIndex,
-                                                   PhaseConfig.Track track, PhaseConfig.Preset preset,
-                                                   int presetIndex)
+    private static List<ActionRow> panelComponents(PhaseConfig.Track track, PhaseConfig.Preset preset,
+                                                   View view)
     {
         List<ActionRow> rows = new ArrayList<>();
-        // faixa e preset acompanham cada componente: é por eles que a interação seguinte sabe o
-        // que o painel estava mostrando quando o mestre clicou
-        String scope = ":" + trackIndex + ":" + presetIndex;
-
-        List<SelectOption> tracks = new ArrayList<>();
-        for (int i = 0; i < Math.min(config.tracks.size(), MAX_SELECT_OPTIONS); i++)
-        {
-            PhaseConfig.Track option = config.tracks.get(i);
-            tracks.add(SelectOption.of(cut(option.name, 100), String.valueOf(i))
-                    .withDescription(option.presets.size() + " preset(s)")
-                    .withDefault(i == trackIndex));
-        }
-        // um select sem opção nenhuma é inválido pro Discord; sem faixa cadastrada ele não entra
-        if (!tracks.isEmpty())
-        {
-            rows.add(ActionRow.of(StringSelectMenu.create(id("selecttrack"))
-                    .setPlaceholder("Escolha uma faixa...")
-                    .addOptions(tracks)
-                    .build()));
-        }
-
-        if (track == null)
-        {
-            // sem faixa escolhida (nenhuma cadastrada ainda, ou o índice ficou velho) só resta criar
-            rows.add(ActionRow.of(Button.success(id("newtrack" + scope), "Nova faixa")
-                    .withEmoji(Emoji.fromUnicode("➕"))));
-            return rows;
-        }
+        PanelId scope = scope(track, preset, view);
 
         List<PhaseConfig.Phase> trackPhases = preset == null ? List.of() : preset.phases;
         boolean hasPhases = !trackPhases.isEmpty();
 
+        // três lugares são das ações; o preset em exibição entra sempre, mesmo além do teto,
+        // porque um atalho de pasta pode apontar para ele
+        List<PhaseConfig.Preset> shown = new ArrayList<>(
+                track.presets.subList(0, Math.min(track.presets.size(), MAX_SELECT_OPTIONS - 3)));
+        if (preset != null && !shown.contains(preset))
+            shown.set(shown.size() - 1, preset);
+
         List<SelectOption> presets = new ArrayList<>();
-        for (int i = 0; i < Math.min(track.presets.size(), MAX_SELECT_OPTIONS - 3); i++)
+        for (PhaseConfig.Preset option : shown)
         {
-            PhaseConfig.Preset option = track.presets.get(i);
-            presets.add(SelectOption.of(cut(option.name, 100), String.valueOf(i))
+            presets.add(SelectOption.of(cut(option.name, 100), PhaseConfig.key(option.name))
                     .withDescription(option.phases.size() + " fase(s)")
-                    .withDefault(i == presetIndex));
+                    .withDefault(option == preset));
         }
         presets.add(SelectOption.of("➕ Novo preset", "new")
                 .withDescription("Do zero, ou copiando as fases de outro"));
         presets.add(SelectOption.of("✏ Renomear este preset", "rename"));
         presets.add(SelectOption.of("🗑 Excluir este preset", "delete"));
-        rows.add(ActionRow.of(StringSelectMenu.create(id("selectpreset" + scope))
+        rows.add(ActionRow.of(StringSelectMenu.create(scope.with("selectpreset", "").encode())
                 .setPlaceholder(preset == null
                         ? "Nenhum preset — crie um aqui" : "Preset: " + cut(preset.name, 80))
                 .addOptions(presets)
                 .build()));
 
         rows.add(ActionRow.of(
-                Button.secondary(id("newtrack" + scope), "Nova faixa")
+                Button.success(scope.with("add", "").encode(), "Adicionar fase")
                         .withEmoji(Emoji.fromUnicode("➕")),
-                Button.success(id("add" + scope), "Adicionar fase")
-                        .withEmoji(Emoji.fromUnicode("➕")),
-                Button.primary(id("play" + scope), "Tocar")
+                Button.primary(scope.with("play", "").encode(), "Tocar")
                         .withEmoji(Emoji.fromUnicode("▶"))
                         .withDisabled(!hasPhases),
-                Button.secondary(id("editsrc" + scope), "Editar fonte")
+                Button.secondary(scope.with("editsrc", "").encode(), "Editar fonte")
                         .withEmoji(Emoji.fromUnicode("🔗")),
-                Button.secondary(id("linksrc" + scope), "Vincular fonte atual")
+                Button.secondary(scope.with("linksrc", "").encode(), "Vincular fonte atual")
                         .withEmoji(Emoji.fromUnicode("📎"))
         ));
 
@@ -355,15 +319,25 @@ public class PhaseMessageFormatter
                         .withDescription(TimeUtil.formatTime(phase.startMs()) + " – "
                                 + TimeUtil.formatTime(phase.endMs())));
             }
-            rows.add(ActionRow.of(StringSelectMenu.create(id("editphase" + scope))
+            rows.add(ActionRow.of(StringSelectMenu.create(scope.with("editphase", "").encode())
                     .setPlaceholder("Editar uma fase...")
                     .addOptions(phases)
                     .build()));
-            rows.add(ActionRow.of(StringSelectMenu.create(id("delphase" + scope))
+            rows.add(ActionRow.of(StringSelectMenu.create(scope.with("delphase", "").encode())
                     .setPlaceholder("Excluir uma fase...")
                     .addOptions(phases)
                     .build()));
         }
+
+        rows.add(ActionRow.of(
+                Button.secondary(scope.with("back", "").encode(), "Voltar")
+                        .withEmoji(Emoji.fromUnicode("↩")),
+                Button.primary(scope.with("folders", "0").encode(), "Pastas")
+                        .withEmoji(Emoji.fromUnicode("📁"))
+                        .withDisabled(preset == null),   // o atalho precisa de um preset
+                Button.danger(scope.with("deltrack", "").encode(), "Excluir música")
+                        .withEmoji(Emoji.fromUnicode("🗑"))
+        ));
         return rows;
     }
 
@@ -373,7 +347,7 @@ public class PhaseMessageFormatter
      * Modal de fase. {@code phaseIndex} negativo cria uma nova; os valores pré-preenchidos
      * vêm em segundos, o mesmo formato em que o arquivo guarda.
      */
-    public static Modal phaseModal(int trackIndex, int presetIndex, int phaseIndex,
+    public static Modal phaseModal(PanelId scope, int phaseIndex,
                                    PhaseConfig.Phase existing,
                                    double suggestedStart, double suggestedEnd)
     {
@@ -400,7 +374,7 @@ public class PhaseMessageFormatter
                 .setRequired(false)
                 .build();
 
-        return Modal.create(id("phasemodal:" + trackIndex + ":" + presetIndex + ":" + phaseIndex),
+        return Modal.create(scope.with("phasemodal", String.valueOf(phaseIndex)).encode(),
                         creating ? "Nova fase" : "Editar fase")
                 .addComponents(
                         Label.of("Nome", name),
@@ -411,9 +385,9 @@ public class PhaseMessageFormatter
                 .build();
     }
 
-    public static Modal trackModal(int trackIndex, int presetIndex, String existingName, String existingSource)
+    public static Modal trackModal(PanelId scope, String existingName, String existingSource)
     {
-        boolean creating = trackIndex < 0;
+        boolean creating = existingName == null;
         TextInput name = TextInput.create("name", TextInputStyle.SHORT)
                 .setPlaceholder("Nome da faixa")
                 .setValue(existingName)
@@ -425,7 +399,7 @@ public class PhaseMessageFormatter
                 .setRequired(true)
                 .build();
 
-        return Modal.create(id("trackmodal:" + trackIndex + ":" + presetIndex),
+        return Modal.create(scope.with("trackmodal", creating ? "new" : "edit").encode(),
                         creating ? "Nova faixa" : "Editar fonte")
                 .addComponents(Label.of("Nome", name),
                         Label.of("Fonte principal", "Outras fontes da mesma música se vinculam"
@@ -438,7 +412,7 @@ public class PhaseMessageFormatter
      * si vai no id do modal, não na presença desse campo, porque um select sempre manda algum
      * valor (diferente do texto livre de antes, que podia voltar vazio e confundir as duas).
      */
-    public static Modal presetModal(int trackIndex, int presetIndex, String currentName,
+    public static Modal presetModal(PanelId scope, String currentName,
                                      List<String> copyOptions)
     {
         boolean renaming = currentName != null;
@@ -449,8 +423,7 @@ public class PhaseMessageFormatter
                 .build();
 
         Modal.Builder modal = Modal.create(
-                        id("presetmodal:" + trackIndex + ":" + presetIndex
-                                + (renaming ? ":rename" : ":new")),
+                        scope.with("presetmodal", renaming ? "rename" : "new").encode(),
                         renaming ? "Renomear preset" : "Novo preset")
                 .addComponents(Label.of("Nome", name));
 
@@ -541,7 +514,7 @@ public class PhaseMessageFormatter
                 : String.valueOf(Math.round(seconds * 100) / 100.0);
     }
 
-    private static String cut(String value, int max)
+    static String cut(String value, int max)
     {
         if (value == null)
             return "—";
