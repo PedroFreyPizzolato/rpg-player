@@ -17,8 +17,10 @@ package com.jagrosh.jmusicbot.unit.audio;
 
 import com.jagrosh.jmusicbot.TestBase;
 import com.jagrosh.jmusicbot.audio.AudioHandler;
+import com.jagrosh.jmusicbot.audio.NowPlayingHandler;
 import com.jagrosh.jmusicbot.audio.QueuedTrack;
 import com.jagrosh.jmusicbot.audio.RequestMetadata;
+import com.jagrosh.jmusicbot.audio.SegmentPlayer;
 import com.jagrosh.jmusicbot.audio.spotify.SpotifyApiClient;
 import com.jagrosh.jmusicbot.audio.spotify.SpotifyAudioSourceManager;
 import com.jagrosh.jmusicbot.audio.spotify.SpotifyAudioTrack;
@@ -634,6 +636,52 @@ public class AudioHandlerTest extends TestBase {
     }
 
     // ==================== Vote Tests ====================
+
+    @Nested
+    @DisplayName("Modo fase")
+    class SegmentModeTests
+    {
+        private NowPlayingHandler nowPlaying;
+
+        @BeforeEach
+        void enterSegmentMode() {
+            nowPlaying = mock(NowPlayingHandler.class);
+            when(bot.getNowplayingHandler()).thenReturn(nowPlaying);
+            audioHandler.setSegmentPlayer(mock(SegmentPlayer.class));
+        }
+
+        @Test
+        @DisplayName("stopAndClear() (todos saíram da call) encerra a fase e atualiza a mensagem")
+        void stopAndClear_endsSegmentMode() {
+            audioHandler.stopAndClear();
+
+            assertNull(audioHandler.getSegmentPlayer());
+            verify(audioPlayer).setPaused(false);
+            verify(nowPlaying).onTrackUpdate(anyLong(), isNull());
+        }
+
+        @Test
+        @DisplayName("stopAndClearQueuePreserveHistory() (stop) encerra a fase e atualiza a mensagem")
+        void stopPreservingHistory_endsSegmentMode() {
+            audioHandler.stopAndClearQueuePreserveHistory();
+
+            assertNull(audioHandler.getSegmentPlayer());
+            verify(nowPlaying).onTrackUpdate(anyLong(), isNull());
+        }
+
+        @Test
+        @DisplayName("outra música começando toma o lugar da fase, sem ficar pausada")
+        void trackStart_endsSegmentMode() {
+            AudioTrack track = mock(AudioTrack.class);
+            when(track.getInfo()).thenReturn(new AudioTrackInfo("Title", "Author", 1000, "id", false, "uri"));
+            when(track.makeClone()).thenReturn(track);
+
+            audioHandler.onTrackStart(audioPlayer, track);
+
+            assertNull(audioHandler.getSegmentPlayer());
+            verify(audioPlayer).setPaused(false);
+        }
+    }
 
     @Nested
     @DisplayName("Vote Tracking")

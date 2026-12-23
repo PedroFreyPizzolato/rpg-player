@@ -380,12 +380,11 @@ public class PhaseService
 
         long position = segments.getPositionMs();
         PhaseConfig.Track track = segments.getSegmentation().track;
-        Message previous = handler.getSegmentNowPlayingMessage();
         AudioTrack loaded = handler.getPlayer().getPlayingTrack();
 
         if (loaded != null && track.matches(loaded))
         {
-            resumeNormal(handler, guild, channel, loaded, position, previous);
+            resumeNormal(handler, guild, loaded, position);
             output.replySuccess("Modo normal, seguindo de `" + TimeUtil.formatTime(position) + "`.");
             return;
         }
@@ -396,7 +395,7 @@ public class PhaseService
             @Override
             public void trackLoaded(AudioTrack loadedTrack)
             {
-                resumeNormal(handler, guild, channel, loadedTrack, position, previous);
+                resumeNormal(handler, guild, loadedTrack, position);
             }
 
             @Override
@@ -407,7 +406,7 @@ public class PhaseService
                 if (single == null)
                     noMatches();
                 else
-                    resumeNormal(handler, guild, channel, single, position, previous);
+                    resumeNormal(handler, guild, single, position);
             }
 
             @Override
@@ -428,8 +427,7 @@ public class PhaseService
     }
 
     /** Devolve a saída ao lavaplayer com a faixa posicionada onde o modo fase parou. */
-    private void resumeNormal(AudioHandler handler, Guild guild, MessageChannel channel,
-                              AudioTrack track, long positionMs, Message previous)
+    private void resumeNormal(AudioHandler handler, Guild guild, AudioTrack track, long positionMs)
     {
         boolean alreadyPlaying = track == handler.getPlayer().getPlayingTrack();
         handler.setSegmentPlayer(null);
@@ -446,9 +444,9 @@ public class PhaseService
         }
 
         LOG.info("Modo fase encerrado seguindo normal: guild={}, posicao={}ms", guild.getId(), positionMs);
-        MessageCreateData nowPlaying = handler.getNowPlaying(guild.getJDA());
-        if (nowPlaying != null)
-            editOrSend(previous, channel, nowPlaying, message -> { });
+        // a faixa recém-iniciada já redesenha o player sozinha, pelo onTrackStart
+        if (alreadyPlaying)
+            bot.getNowplayingHandler().refreshNowPlaying(guild.getIdLong());
     }
 
     /**
@@ -985,9 +983,7 @@ public class PhaseService
      */
     private void restoreNormalPlayback(AudioHandler handler)
     {
-        handler.setSegmentPlayer(null);
         handler.stopAndClearQueuePreserveHistory();
-        handler.setSegmentNowPlayingMessage(null);
     }
 
     private IntSupplier volumeOf(Guild guild)
@@ -1020,7 +1016,21 @@ public class PhaseService
         MessageCreateData nowPlaying = handler.getNowPlaying(guild.getJDA());
         if (nowPlaying != null)
             editOrSend(handler.getSegmentNowPlayingMessage(), channel, nowPlaying,
-                    handler::setSegmentNowPlayingMessage);
+                    message -> trackMessage(handler, guild, message));
+    }
+
+    /**
+     * Entrega a mensagem ao {@link com.jagrosh.jmusicbot.audio.NowPlayingHandler}, que é quem a
+     * atualiza quando a música acaba e a apaga quando outra começa.
+     */
+    private void trackMessage(AudioHandler handler, Guild guild, Message message)
+    {
+        bot.getNowplayingHandler().adoptMessage(message);
+        if (handler.getSegmentPlayer() != null)
+            handler.setSegmentNowPlayingMessage(message);
+        else
+            // o modo fase acabou enquanto o Discord respondia: redesenha com o estado de agora
+            bot.getNowplayingHandler().requestReconcile(guild.getIdLong());
     }
 
     /**

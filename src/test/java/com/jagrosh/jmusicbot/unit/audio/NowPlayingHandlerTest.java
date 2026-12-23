@@ -410,6 +410,55 @@ public class NowPlayingHandlerTest
     // ==================== Edge Case Tests ====================
 
     @Nested
+    @DisplayName("Modo fase")
+    class SegmentModeTests
+    {
+        @Test
+        @DisplayName("sem faixa no lavaplayer nem mensagem rastreada, não trava as atualizações seguintes")
+        void segmentWithoutTrack_doesNotWedgeUpdates()
+        {
+            MessageCreateData playing = new MessageCreateBuilder().setContent("fase").build();
+            when(audioHandler.getNowPlaying(any())).thenReturn(playing);
+            when(fixture.getSettings().getTextChannel(any())).thenReturn(fixture.getTextChannel());
+            when(fixture.getSelfMember().hasPermission(any(net.dv8tion.jda.api.entities.channel.middleman.GuildChannel.class),
+                    any(net.dv8tion.jda.api.Permission[].class))).thenReturn(true);
+
+            doAnswer(inv -> {
+                Consumer<Message> sent = inv.getArgument(0);
+                sent.accept(fixture.getMessage());
+                return null;
+            }).when(fixture.getMessageCreateAction()).queue(any(), any());
+
+            assertDoesNotThrow(() -> nowPlayingHandler.requestReconcile(GUILD_ID));
+            nowPlayingHandler.requestReconcile(GUILD_ID);
+
+            verify(fixture.getTextChannel()).sendMessage(playing);
+            verify(fixture.getTextChannel()).editMessageById(anyLong(), any(MessageEditData.class));
+        }
+
+        @Test
+        @DisplayName("assumir a mensagem da fase apaga o player anterior e, no fim, edita a da fase")
+        void adoptedMessage_replacesPreviousAndIsClosedAtTheEnd()
+        {
+            nowPlayingHandler.setLastNPMessage(fixture.getMessage());
+            Message phase = mock(Message.class);
+            when(phase.getIdLong()).thenReturn(777L);
+            when(phase.getGuild()).thenReturn(fixture.getGuild());
+            when(phase.getChannel()).thenReturn((MessageChannelUnion) fixture.getTextChannel());
+
+            nowPlayingHandler.adoptMessage(phase);
+            nowPlayingHandler.adoptMessage(phase);
+            verify(fixture.getTextChannel(), times(1)).deleteMessageById(anyLong());
+            verify(fixture.getTextChannel()).deleteMessageById(MESSAGE_ID);
+
+            when(audioHandler.getNoMusicPlaying(any()))
+                    .thenReturn(new MessageCreateBuilder().setContent("nada tocando").build());
+            nowPlayingHandler.onTrackUpdate(GUILD_ID, null);
+            verify(fixture.getTextChannel()).editMessageById(eq(777L), any(MessageEditData.class));
+        }
+    }
+
+    @Nested
     @DisplayName("Edge Cases")
     class EdgeCaseTests
     {

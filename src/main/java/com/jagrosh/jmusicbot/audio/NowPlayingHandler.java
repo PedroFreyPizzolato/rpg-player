@@ -82,6 +82,26 @@ public class NowPlayingHandler
         }
     }
     
+    /**
+     * Passa a rastrear {@code m} como o player do servidor e apaga o anterior, para não sobrar
+     * no canal uma mensagem que ninguém mais atualiza.
+     */
+    public void adoptMessage(Message m)
+    {
+        GuildState state = getOrCreateState(m.getGuild().getIdLong());
+        NPLocation previous;
+        synchronized (state)
+        {
+            previous = state.location;
+            setLastNPMessage(m);
+        }
+        if (previous == null || previous.messageId() == m.getIdLong())
+            return;
+        GuildMessageChannel tc = resolveMessageChannel(m.getGuild(), previous.channelId());
+        if (tc != null)
+            tc.deleteMessageById(previous.messageId()).queue(s -> {}, t -> {});
+    }
+
     public void clearLastNPMessage(Guild guild)
     {
         long guildId = guild.getIdLong();
@@ -295,7 +315,8 @@ public class NowPlayingHandler
         GuildMessageChannel tc;
         if(previousLocation == null)
         {
-            if (currentTrack.getUserData(RequestMetadata.class) != null)
+            // no modo fase pode não haver faixa nenhuma no lavaplayer
+            if (currentTrack != null && currentTrack.getUserData(RequestMetadata.class) != null)
             {
                 long channelId = currentTrack.getUserData(RequestMetadata.class).channelId;
                 tc = resolveMessageChannel(guild, channelId);

@@ -275,7 +275,10 @@ public class AudioHandler extends AudioEventAdapter implements AudioSendHandler
         defaultQueue.clear();
         resetYtDlpHandoff();
         cancelYtDlpPrompt();
+        boolean leftSegmentMode = leaveSegmentMode();
         audioPlayer.stopTrack();
+        if (leftSegmentMode)
+            afterSegmentModeStopped();
         cancelSpotifyPicks();
         cancelYtDlpDownloads();
         clearQueuedMatchSuggestions();
@@ -293,10 +296,34 @@ public class AudioHandler extends AudioEventAdapter implements AudioSendHandler
         defaultQueue.clear();
         resetYtDlpHandoff();
         cancelYtDlpPrompt();
+        boolean leftSegmentMode = leaveSegmentMode();
         audioPlayer.stopTrack();
+        if (leftSegmentMode)
+            afterSegmentModeStopped();
         cancelSpotifyPicks();
         cancelYtDlpDownloads();
         clearQueuedMatchSuggestions();
+    }
+
+    /** Libera a saída de áudio do modo fase. Devolve false se ele não estava ativo. */
+    private boolean leaveSegmentMode()
+    {
+        if (segmentPlayer == null)
+            return false;
+        segmentPlayer = null;
+        segmentNowPlayingMessage = null;
+        return true;
+    }
+
+    /**
+     * O modo fase deixa o lavaplayer pausado e pode nem ter faixa nele, caso em que o
+     * {@code stopTrack} não gera fim de faixa e ninguém mais avisaria a mensagem do player.
+     */
+    private void afterSegmentModeStopped()
+    {
+        audioPlayer.setPaused(false);
+        if (audioPlayer.getPlayingTrack() == null)
+            manager.getBot().getNowplayingHandler().onTrackUpdate(guildId, null);
     }
 
     /**
@@ -1181,6 +1208,10 @@ public class AudioHandler extends AudioEventAdapter implements AudioSendHandler
         LOGGER.debug(" - Player Vol: {}", player.getVolume());
         LOGGER.debug(" - Is Paused:  {}", player.isPaused());
         votes.clear();
+        // outra música começou por cima do modo fase: sem isto ela tocaria pausada e muda, com a
+        // fase ainda dona da saída de áudio e da mensagem do player
+        if (leaveSegmentMode())
+            audioPlayer.setPaused(false);
         metricsListener.onSessionReset(); // Reset metrics for new track
 
         // Record track start for timeline and time-to-first-frame tracking
