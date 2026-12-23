@@ -26,6 +26,7 @@ import com.jagrosh.jmusicbot.gui.theme.ThemeManager;
 import com.jagrosh.jmusicbot.settings.SettingsManager;
 import com.jagrosh.jmusicbot.utils.ConsoleUtil;
 import com.jagrosh.jmusicbot.utils.InstanceLock;
+import com.jagrosh.jmusicbot.utils.InteractionPayloadLogFilter;
 import com.jagrosh.jmusicbot.utils.OtherUtil;
 import com.jagrosh.jmusicbot.utils.TeeOutputStream;
 
@@ -33,6 +34,7 @@ import java.io.PrintStream;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.Permission;
 import net.dv8tion.jda.api.exceptions.ErrorResponseException;
+import net.dv8tion.jda.api.exceptions.InvalidTokenException;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -81,7 +83,19 @@ public class JMusicBot
         }
         startBot();
     }
-    
+
+    /**
+     * Sets the root log level ({@code logging.level}; INFO if unrecognised) and keeps interaction
+     * payloads, which can hold the owner's Spotify cookie, out of the log at any level.
+     */
+    public static void applyLogLevel(String level)
+    {
+        ((ch.qos.logback.classic.Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME)).setLevel(
+                ch.qos.logback.classic.Level.toLevel(level, ch.qos.logback.classic.Level.INFO));
+        if (LoggerFactory.getILoggerFactory() instanceof ch.qos.logback.classic.LoggerContext context)
+            InteractionPayloadLogFilter.install(context);
+    }
+
     private static void startBot()
     {
         // Create user interaction handler for startup
@@ -132,9 +146,8 @@ public class JMusicBot
         LOG.info("Loaded config from {}", config.getConfigLocation());
 
         // Set log level from config
-        ((ch.qos.logback.classic.Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME)).setLevel(
-                ch.qos.logback.classic.Level.toLevel(config.getLogLevel(), ch.qos.logback.classic.Level.INFO));
-        
+        applyLogLevel(config.getLogLevel());
+
         // Single source of truth for GUI: combines -Dnogui and config gui.enabled.
         // This matches the logic in Bot.isNoGUI().
         boolean guiEnabled = !userInteraction.isNoGUI() && config.getGuiEnabled();
@@ -221,8 +234,11 @@ public class JMusicBot
         {
             JDA jda = DiscordService.createJDA(config, bot, waiter, client, userInteraction);
             bot.setJDA(jda);
+            // caiu antes do setJDA: o StartupLifecycleListener deixou o encerramento para cá
+            if (jda.getStatus() == JDA.Status.SHUTDOWN)
+                bot.shutdown();
         }
-        catch(IllegalArgumentException ex)
+        catch(IllegalArgumentException | InvalidTokenException ex)
         {
             userInteraction.alert(UserInteraction.Level.ERROR, "JMusicBot",
                     "Invalid configuration. Check your token.\nConfig Location: " + config.getConfigLocation());

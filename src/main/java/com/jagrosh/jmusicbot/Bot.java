@@ -24,6 +24,7 @@ import com.jagrosh.jmusicbot.audio.NowPlayingHandler;
 import com.jagrosh.jmusicbot.audio.PlayerManager;
 import com.jagrosh.jmusicbot.audio.SegmentCapture;
 import com.jagrosh.jmusicbot.audio.TrackLoadingMonitor;
+import com.jagrosh.jmusicbot.audio.spotify.SpotifyService;
 import com.jagrosh.jmusicbot.entities.UserInteraction;
 import javax.swing.JFrame;
 import com.jagrosh.jmusicbot.playlist.PlaylistLoader;
@@ -34,6 +35,7 @@ import com.jagrosh.jmusicbot.service.PresetService;
 import com.jagrosh.jmusicbot.service.SearchService;
 import com.jagrosh.jmusicbot.utils.InstanceLock;
 import com.jagrosh.jmusicbot.utils.YoutubeOauth2TokenHandler;
+import com.jagrosh.jmusicbot.ytdlp.YtDlpService;
 import net.dv8tion.jda.api.JDA;
 import net.dv8tion.jda.api.entities.Activity;
 import net.dv8tion.jda.api.entities.Guild;
@@ -65,9 +67,12 @@ public class Bot
     private final UserInteraction userInteraction;
     private final Instant startTime;
     private final AudioLoadWrapper audioLoadWrapper;
+    private final YtDlpService ytDlp;
     
     /** Criado sob demanda: registra as fontes de áudio de novo, só vale a pena se for usado. */
     private SegmentCapture segmentCapture;
+
+    private final SpotifyService spotify;
 
     private boolean shuttingDown = false;
     private JDA jda;
@@ -86,6 +91,11 @@ public class Bot
         this.youTubeOauth2TokenHandler = new YoutubeOauth2TokenHandler();
         this.youTubeOauth2TokenHandler.init();
         this.players = new PlayerManager(this);
+        // Optional yt-dlp library: loads its index if the folder exists; does nothing more unless ytdlp.path is set
+        this.ytDlp = YtDlpService.create(this);
+        this.ytDlp.start();
+        // Spotify links: null when off, so nothing Spotify-related is built (no files read, no network)
+        this.spotify = config.isSpotifyEnabled() ? SpotifyService.create(this) : null;
         // Delay init of the PlayerManager until the GUI has started
         // this.players.init();
         this.nowplaying = new NowPlayingHandler(this);
@@ -168,6 +178,19 @@ public class Bot
     public SearchService getSearchService()
     {
         return searchService;
+    }
+
+    public YtDlpService getYtDlp()
+    {
+        return ytDlp;
+    }
+
+    /**
+     * @return the Spotify service, or {@code null} when {@code playback.spotify.enabled} is off
+     */
+    public SpotifyService getSpotify()
+    {
+        return spotify;
     }
 
     /**
@@ -262,6 +285,9 @@ public class Bot
 
         // Shut down thread pool after audio cleanup to avoid RejectedExecutionException
         threadpool.shutdownNow();
+        ytDlp.shutdown();
+        if (spotify != null)
+            spotify.shutdown();
 
         if (gui != null)
             gui.dispose();
