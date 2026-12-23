@@ -43,6 +43,9 @@ extra_javascript:
   - javascripts/now-playing.js
 
 extra:
+  # Site ownership tags for Google Search Console and Bing Webmaster Tools. Keep them after verifying.
+  google_site_verification: DqzjdA6OzegNShqeVxVCDJsBnPpeELPXO-u5Mp78sKo
+  bing_site_verification: ""
   social:
     - icon: fontawesome/brands/github
       link: https://github.com/arif-banai/MusicBot
@@ -74,6 +77,7 @@ nav:
       - First run: setup/first-run.md
       - Invite the bot: setup/invite.md
       - Run with Docker: setup/docker.md
+      - Run on Unraid: setup/unraid.md
       - Run as a service: setup/service.md
       - Hosting: setup/hosting.md
   - Features:
@@ -81,6 +85,7 @@ nav:
       - Now-playing panel: features/now-playing.md
       - Queue, history and playlists: features/queue-history-playlists.md
       - yt-dlp library: features/ytdlp-library.md
+      - Spotify links: features/spotify.md
       - DJ role and permissions: features/dj-role.md
       - Audio sources: features/sources.md
       - Desktop app: features/gui.md

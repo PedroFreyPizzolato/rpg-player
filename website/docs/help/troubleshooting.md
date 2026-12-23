@@ -1,4 +1,5 @@
 ---
+seo_title: "JMusicBot troubleshooting: fixes for common errors"
 description: Fixes for the most common problems, by what you see.
 ---
 
@@ -38,16 +39,19 @@ which brings its own. On Debian and Ubuntu also install `libopus0` and `libsodiu
 The bot keeps a lock file, `.jmusicbot.lock`, in its folder so two copies can't answer the same commands.
 
 **Fix:** close the other copy, including any service or container running the bot. If none is running, the bot
-probably can't write to its folder: in Docker on a NAS or Unraid, make sure the mounted folder is writable by user
-10001, or run the container as your own user (see [Run with Docker](../setup/docker.md#pick-a-folder)).
+probably can't write to its folder: in Docker on a NAS, make sure the mounted folder is writable by user 10001, or
+run the container as your own user (see [Run with Docker](../setup/docker.md#pick-a-folder)). On Unraid, see
+[Files and permissions](../setup/unraid.md#files-and-permissions).
 
 ### "No token provided! Exiting."
 
-The bot asked for a token and got none. This happens when it's started in the background before `config.txt`
-exists.
+The bot asked for a token and got none. This happens when it's started in the background with no token in
+`config.txt` and none in the `DISCORD_TOKEN` environment variable. The first time, it leaves a starter `config.txt`
+in its folder.
 
-**Fix:** start it once in a terminal (in Docker, with `-it`) and answer its questions, or create `config.txt`
-yourself. See [First run](../setup/first-run.md).
+**Fix:** put the token and your user ID in `config.txt`, or (in Docker or Unraid) set the `DISCORD_TOKEN` and
+`DISCORD_OWNER` [environment variables](../reference/config.md#environment-variables). Or start it once in a
+terminal (in Docker, with `-it`) and answer its questions. See [First run](../setup/first-run.md).
 
 ### It stops right after "Loaded config", or says the token is invalid
 
@@ -95,6 +99,12 @@ Try these in order:
    download them and play them from disk.
 4. **If only one site fails**, such as SoundCloud, check the
    [issues](https://github.com/arif-banai/MusicBot/issues) for a known problem with that source.
+
+### "None of the provided encryption modes are supported", or the bot keeps leaving and rejoining
+
+You'll see these on the original JMusicBot (0.4.3 and earlier). It can't use the voice encryption Discord now
+requires, so it can't stay connected to a voice channel. This version supports it; follow
+[Coming from JMusicBot](../migrating.md) to switch, and keep your playlists and `config.txt`.
 
 ### The bot joins, then leaves right away
 

@@ -15,11 +15,13 @@ kept working and updated.
 - A now-playing panel with buttons for pause, skip, volume and more
 - Queue, history and saved playlists
 - An optional [yt-dlp library](https://arif-banai.github.io/MusicBot/features/ytdlp-library/) for songs that won't stream
+- Optional [Spotify links](https://arif-banai.github.io/MusicBot/features/spotify/): plays each song from YouTube
 
 ## Get started
 
-Follow the [setup guide](https://arif-banai.github.io/MusicBot/setup/), or
-[run it with Docker](https://arif-banai.github.io/MusicBot/setup/docker/).
+Follow the [setup guide](https://arif-banai.github.io/MusicBot/setup/),
+[run it with Docker](https://arif-banai.github.io/MusicBot/setup/docker/), or
+[install it on Unraid](https://arif-banai.github.io/MusicBot/setup/unraid/).
 
 ## Documentation
 

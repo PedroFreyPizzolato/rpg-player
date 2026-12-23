@@ -32,9 +32,17 @@ Thumbs.db
 
 # Docs website
 !website/requirements.txt
+!website/docs/llms.txt
 /website/site/
 /website/.cache/
 /website/.venv/
 .superpowers/
 /website/**/__pycache__/
 /website/.pytest_cache/
+/scripts/**/__pycache__/
+/scripts/**/.pytest_cache/
+
+# Spotify values and fixtures (tracked despite *.json above)
+!src/main/resources/spotify/*.json
+!src/test/resources/spotify/*.json
+!scripts/tests/fixtures/*.json
