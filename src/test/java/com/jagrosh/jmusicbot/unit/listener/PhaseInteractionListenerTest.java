@@ -318,4 +318,36 @@ class PhaseInteractionListenerTest
         String notice = screen.getEmbeds().get(0).getFooter().getText();
         assertTrue(notice.contains("1 pasta(s)") && notice.contains("Combate"), notice);
     }
+
+    @Test
+    @DisplayName("salvar numa música com espaço no nome redesenha o painel em vez de falhar calado")
+    void savingOnATrackWithPaddedNameAnswers() throws Exception
+    {
+        Files.writeString(dir.resolve(PhaseConfig.FILE_NAME), file().replace("\"Crown\"", "\"Crown \""));
+        assertEquals("Boss", chosen(edited(submit(id("presetmodal", "new", "Crown", "Chefe", View.HOME),
+                "name", "Boss")).getComponents(), "selectpreset"));
+    }
+
+    @Test
+    @DisplayName("com duas músicas de mesmo nome, o painel abre e exclui a que está tocando")
+    void duplicateNamesOpenThePlayingTrack() throws Exception
+    {
+        Files.writeString(dir.resolve(PhaseConfig.FILE_NAME), file().replace("Paintress", "Crown"));
+        var info = new com.sedmelluq.discord.lavaplayer.track.AudioTrackInfo("t", "a", 1, "y", false,
+                "https://youtu.be/y");
+        var playing = mock(com.sedmelluq.discord.lavaplayer.track.AudioTrack.class);
+        when(playing.getInfo()).thenReturn(info);
+        when(playing.getIdentifier()).thenReturn("https://youtu.be/y");
+        AudioHandler handler = mock(AudioHandler.class, RETURNS_DEEP_STUBS);
+        when(handler.getSegmentPlayer()).thenReturn(null);
+        when(handler.getPlayer().getPlayingTrack()).thenReturn(playing);
+        when(audioManager.getSendingHandler()).thenReturn(handler);
+
+        ArgumentCaptor<MessageCreateData> captor = ArgumentCaptor.forClass(MessageCreateData.class);
+        verify(click("phase:panel")).reply(captor.capture());
+        PanelId shown = PanelId.decode(selects(captor.getValue().getComponents()).get(0).getCustomId());
+        click(shown.with("deltrackok", "").encode());
+        assertEquals(List.of("https://youtu.be/x"),
+                PhaseConfig.load().tracks.stream().map(t -> t.source).toList());
+    }
 }

@@ -225,4 +225,33 @@ class FolderEditingTest
         }
         assertEquals(20, PhaseConfig.load().folders.size());
     }
+
+    @Test
+    @DisplayName("nomes repetidos, vazios ou com espaço viram nomes únicos, sem perder nada")
+    void messyNamesBecomeUniqueWithoutLosingData() throws Exception
+    {
+        write("""
+            { "tracks": [
+                { "name": "Boss", "source": "a", "presets": [
+                    { "phases": [ ] }, { "name": "P", "phases": [ ] }, { "name": "p ", "phases": [ ] }, null ] },
+                { "name": "boss ", "source": "b", "presets": [ { "name": "X", "phases": [ ] } ] },
+                { "name": "Boss 2", "source": "c", "presets": [ { "name": "X", "phases": [ ] } ] },
+                { "name": "", "source": "d" } ],
+              "folders": [
+                { "name": "Mesa ", "items": [ { "track": " Boss", "preset": "P " }, null,
+                                              { "track": "Boss 2", "preset": "X" } ] },
+                { "name": "mesa" }, { "name": "" }, null ] }
+            """);
+        PhaseConfig config = PhaseConfig.load();
+        assertEquals(List.of("Boss", "boss 3", "Boss 2", "Sem nome"),
+                config.tracks.stream().map(t -> t.name).toList(), "Boss 2 já existia e mantém os atalhos");
+        assertEquals("b", config.tracks.get(1).source);
+        assertEquals(List.of("Padrão", "P", "p 2"),
+                config.tracks.get(0).presets.stream().map(p -> p.name).toList());
+        assertEquals(List.of("Mesa", "mesa 2", "Sem nome"), config.folders.stream().map(f -> f.name).toList());
+        assertEquals(List.of("Boss/P", "Boss 2/X"), items("Mesa"));
+
+        assertNull(phases.deleteTrack("boss 3"));
+        assertEquals("a", PhaseConfig.load().track("Boss").source, "apagou a certa, não a de mesmo nome");
+    }
 }

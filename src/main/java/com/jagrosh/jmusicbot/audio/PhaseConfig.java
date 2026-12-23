@@ -32,9 +32,14 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 /**
  * As fases de cada faixa, lidas de {@code phases.json} na pasta do bot.
@@ -99,7 +104,68 @@ public class PhaseConfig
             return new PhaseConfig();   // primeira faixa criada pelo bot cria o arquivo
         PhaseConfig config = new ObjectMapper().readValue(path.toFile(), PhaseConfig.class);
         config.migrateLegacyPhases();
+        config.normalizeNames();
         return config;
+    }
+
+    /**
+     * Garante que cada nome identifique uma coisa só. O painel e os atalhos acham tudo pelo nome,
+     * e o arquivo pode ter sido editado à mão, ou por uma versão antiga que aceitava repetidos:
+     * com dois "Boss", excluir um poderia apagar o outro. Repetido ganha número e vazio ganha
+     * nome; nada é descartado além de entradas {@code null}, que não guardam nada.
+     */
+    private void normalizeNames()
+    {
+        tracks.removeIf(Objects::isNull);
+        folders.removeIf(Objects::isNull);
+        uniqueNames(tracks, track -> track.name, (track, name) -> track.name = name, "Sem nome");
+        uniqueNames(folders, folder -> folder.name, (folder, name) -> folder.name = name, "Sem nome");
+        for (Track track : tracks)
+        {
+            track.presets.removeIf(Objects::isNull);
+            uniqueNames(track.presets, preset -> preset.name, (preset, name) -> preset.name = name,
+                    LEGACY_PRESET_NAME);
+        }
+        for (Folder folder : folders)
+        {
+            folder.items.removeIf(Objects::isNull);
+            for (Item item : folder.items)
+            {
+                item.track = item.track == null ? null : item.track.trim();
+                item.preset = item.preset == null ? null : item.preset.trim();
+            }
+        }
+    }
+
+    /**
+     * O primeiro com cada nome fica com ele. Os nomes já em uso são reservados antes: senão o
+     * segundo "Boss" viraria "Boss 2" e tomaria os atalhos de quem já se chamava assim.
+     */
+    private static <T> void uniqueNames(List<T> items, Function<T, String> getter,
+                                        BiConsumer<T, String> setter, String fallback)
+    {
+        Set<String> reserved = new HashSet<>();
+        for (T item : items)
+            if (getter.apply(item) != null)
+                reserved.add(key(getter.apply(item)));
+
+        Set<String> used = new HashSet<>();
+        for (T item : items)
+        {
+            String current = getter.apply(item);
+            boolean blank = current == null || current.isBlank();
+            String base = blank ? fallback : current.trim();
+            String name = base;
+            boolean taken = blank ? reserved.contains(key(name)) : used.contains(key(name));
+            for (int i = 2; taken; i++)
+            {
+                name = base + " " + i;
+                taken = reserved.contains(key(name)) || used.contains(key(name));
+            }
+            used.add(key(name));
+            reserved.add(key(name));
+            setter.accept(item, name);
+        }
     }
 
     /**

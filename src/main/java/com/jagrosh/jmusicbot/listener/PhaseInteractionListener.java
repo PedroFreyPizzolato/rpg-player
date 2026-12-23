@@ -383,8 +383,12 @@ public class PhaseInteractionListener extends ListenerAdapter
                 }
                 // o preset em exibição deixou de existir; sobra o primeiro dos que ficaram
                 PhaseConfig fresh = load(event);
-                PhaseConfig.Track left = fresh == null ? null : fresh.track(track.name);
-                if (left != null)
+                if (fresh == null)
+                    return;
+                PhaseConfig.Track left = fresh.track(track.name);
+                if (left == null)
+                    reply(event, GONE);
+                else
                     showEditor(event, left, left.presetAt(0), target.id.view(), "Preset excluído."
                             + (shortcuts == 0 ? "" : " Em " + shortcuts + " pasta(s) a música agora usa \""
                                     + left.presetAt(0).name + "\"."));
@@ -573,9 +577,14 @@ public class PhaseInteractionListener extends ListenerAdapter
                            Target target, String notice)
     {
         PhaseConfig fresh = load(event);
-        PhaseConfig.Track track = fresh == null ? null : fresh.track(trackName.trim());
-        if (track == null)
+        if (fresh == null)
             return;
+        PhaseConfig.Track track = fresh.track(trackName.trim());
+        if (track == null)
+        {
+            reply(event, GONE);   // gravou, mas alguém excluiu a faixa em seguida
+            return;
+        }
         PhaseConfig.Preset preset = presetName == null ? null : track.preset(presetName.trim());
         showEditor(event, track, preset == null ? track.presetAt(0) : preset, target.id.view(), notice);
     }
