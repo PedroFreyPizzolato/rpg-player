@@ -351,7 +351,7 @@ public class MessageFormatter {
         buttons.add(PhaseMessageFormatter.openPanelButton());
         if (info.track != null && bot.getPhaseService().findMatchingPhases(info.track) != null)
         {
-            buttons.add(PhaseMessageFormatter.openLibraryButton());
+            buttons.add(0, PhaseMessageFormatter.openLibraryButton());
             buttons.add(PhaseMessageFormatter.switchToPhasesButton());
         }
         return buttons;

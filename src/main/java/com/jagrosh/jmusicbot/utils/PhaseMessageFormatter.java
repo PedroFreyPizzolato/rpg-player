@@ -154,7 +154,7 @@ public class PhaseMessageFormatter
                 .addOptions(options)
                 .build()));
 
-        rows.add(ActionRow.of(openPanelButton(), openLibraryButton(), switchToNormalButton()));
+        rows.add(ActionRow.of(openLibraryButton(), openPanelButton(), switchToNormalButton()));
         return rows;
     }
 
