@@ -176,7 +176,7 @@ class PhaseConfigTest
         assertNull(config.find("não existe"));
     }
 
-    // ── indexMatchingPlayback / indexOfName ─────────────────────────────────
+    // ── indexMatchingPlayback ─────────────────────────────────
     //
     // Usados pra pré-selecionar a faixa no painel e pra oferecer o modo fase ao dar play.
     // Um falso positivo aqui oferece fases da música errada; um falso negativo simplesmente
@@ -245,15 +245,6 @@ class PhaseConfigTest
 
         AudioTrack playing = fakeTrack("https://www.youtube.com/watch?v=xyz789", "xyz789");
         assertEquals(-1, config.indexMatchingPlayback(playing));
-    }
-
-    @Test
-    @DisplayName("indexOfName acha pelo nome exato, sem diferenciar maiúsculas")
-    void indexOfNameIsCaseInsensitive()
-    {
-        PhaseConfig config = configWithTwoTracks();
-        assertEquals(1, config.indexOfName("PAINTRESS"));
-        assertEquals(-1, config.indexOfName("não existe"));
     }
 
     @Test
@@ -427,5 +418,14 @@ class PhaseConfigTest
             public Object getUserData() { throw new UnsupportedOperationException(); }
             public <T> T getUserData(Class<T> klass) { throw new UnsupportedOperationException(); }
         };
+    }
+
+    @Test
+    @DisplayName("a chave do nome tem 10 dígitos hexadecimais e ignora maiúsculas e bordas")
+    void keyIgnoresCaseAndHasTenHexDigits()
+    {
+        assertTrue(PhaseConfig.key("Refrão").matches("[0-9a-f]{10}"));
+        assertEquals(PhaseConfig.key("Refrão"), PhaseConfig.key(" REFRÃO "));
+        org.junit.jupiter.api.Assertions.assertNotEquals(PhaseConfig.key("A"), PhaseConfig.key("B"));
     }
 }

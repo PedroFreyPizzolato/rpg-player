@@ -5,6 +5,7 @@
 *.json
 *.txt
 *.bak
+*.bak[0-9]*
 nb*.xml
 
 # IDEs

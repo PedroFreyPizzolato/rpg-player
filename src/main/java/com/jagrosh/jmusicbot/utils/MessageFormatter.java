@@ -343,13 +343,17 @@ public class MessageFormatter {
 
     /**
      * A linha do modo fase. O botão de trocar de modo só aparece quando a faixa tocando tem
-     * fases cadastradas — oferecer a troca numa faixa sem segmentação só levaria a um erro.
+     * fases cadastradas — oferecer a troca numa faixa sem segmentação só levaria a um erro. O da
+     * biblioteca também: sem fases, o botão Fases já abre nela.
      */
     private static java.util.List<Button> phaseRowButtons(Bot bot, NowPlayingInfo info) {
         java.util.List<Button> buttons = new java.util.ArrayList<>();
         buttons.add(PhaseMessageFormatter.openPanelButton());
         if (info.track != null && bot.getPhaseService().findMatchingPhases(info.track) != null)
+        {
+            buttons.add(0, PhaseMessageFormatter.openLibraryButton());
             buttons.add(PhaseMessageFormatter.switchToPhasesButton());
+        }
         return buttons;
     }
 

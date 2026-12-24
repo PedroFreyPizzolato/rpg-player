@@ -37,7 +37,6 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Comparator;
-import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.IntSupplier;
 
@@ -588,25 +587,45 @@ public class PhaseService
         if (source == null || source.isBlank())
             return "A fonte não pode ficar vazia (URL do YouTube ou caminho do arquivo).";
 
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
+            String newName = name.trim();
+            // os atalhos das pastas apontam pelo nome. A checagem só vale quando o nome é novo,
+            // para um arquivo antigo com nomes iguais ainda poder ter a fonte corrigida
+            PhaseConfig.Track clash = rawFind(config, newName);
+            if (clash != null && !newName.equalsIgnoreCase(originalName))
+                return "Já existe uma faixa chamada `" + clash.name + "`. Escolha outro nome.";
+
             PhaseConfig.Track track = originalName == null
-                    ? config.findOrCreate(name.trim(), source.trim())
+                    ? config.findOrCreate(newName, source.trim())
                     : rawFind(config, originalName);
             if (track == null)
                 return "A faixa `" + originalName + "` sumiu do arquivo.";
 
-            track.name = name.trim();
+            for (PhaseConfig.Folder folder : config.folders)
+                for (PhaseConfig.Item item : folder.items)
+                    if (item.pointsTo(track.name, null))
+                        item.track = newName;
+            track.name = newName;
             track.source = source.trim();
             track.file = null;   // 'source' passa a mandar
-            config.save();
             return null;
-        }
-        catch (IOException e)
+        });
+    }
+
+    /** Exclui a faixa com todos os presets e fases, e os atalhos para ela em todas as pastas. */
+    public String deleteTrack(String name)
+    {
+        return PhaseConfig.edit(config ->
         {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+            PhaseConfig.Track track = rawFind(config, name);
+            if (track == null)
+                return "A faixa `" + name + "` sumiu do arquivo.";
+            config.tracks.remove(track);
+            for (PhaseConfig.Folder folder : config.folders)
+                folder.items.removeIf(item -> item.pointsTo(track.name, null));
+            return null;
+        });
     }
 
     /**
@@ -621,9 +640,8 @@ public class PhaseService
         if (uri == null || uri.isBlank())
             return "Essa faixa não tem uma URL utilizável.";
 
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = rawFind(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -636,13 +654,8 @@ public class PhaseService
                 return "Essa fonte já está vinculada a `" + config.tracks.get(matched).name + "`.";
 
             track.aliases.add(uri);
-            config.save();
             return null;
-        }
-        catch (IOException e)
-        {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+        });
     }
 
     /**
@@ -681,9 +694,9 @@ public class PhaseService
                         + half + "s`).";
         }
 
-        try
+        Double parsedFade = fade;   // o lambda exige uma variável que não muda
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = rawFind(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -709,24 +722,18 @@ public class PhaseService
             phase.name = name.trim();
             phase.start = start;
             phase.end = end;
-            phase.fade = fade;
+            phase.fade = parsedFade;
 
             // a lógica de passagem entre fases assume ordem crescente
             preset.phases.sort(Comparator.comparingDouble(p -> p.start));
-            config.save();
             return null;
-        }
-        catch (IOException e)
-        {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+        });
     }
 
     public String deletePhase(String trackName, String presetName, int phaseIndex)
     {
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = rawFind(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -739,13 +746,8 @@ public class PhaseService
                 return "Essa fase não existe mais.";
 
             preset.phases.remove(phaseIndex);
-            config.save();
             return null;
-        }
-        catch (IOException e)
-        {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+        });
     }
 
     /**
@@ -755,9 +757,8 @@ public class PhaseService
     public String applyMark(String trackName, String presetName, long positionMs, String target)
     {
         double seconds = Math.round(positionMs / 10.0) / 100.0;
-        try
+        return PhaseConfig.edit(config ->
         {
-            PhaseConfig config = PhaseConfig.load();
             PhaseConfig.Track track = rawFind(config, trackName);
             if (track == null)
                 return "A faixa `" + trackName + "` sumiu do arquivo.";
@@ -781,7 +782,15 @@ public class PhaseService
                 String[] parts = target.split(":", 2);
                 if (parts.length != 2)
                     return "Alvo inválido.";
-                int index = Integer.parseInt(parts[1]);
+                int index;
+                try
+                {
+                    index = Integer.parseInt(parts[1]);
+                }
+                catch (NumberFormatException e)
+                {
+                    return "Alvo inválido.";
+                }
                 if (index < 0 || index >= preset.phases.size())
                     return "Essa fase não existe mais.";
 
@@ -801,17 +810,8 @@ public class PhaseService
             }
 
             preset.phases.sort(Comparator.comparingDouble(p -> p.start));
-            config.save();
             return null;
-        }
-        catch (NumberFormatException e)
-        {
-            return "Alvo inválido.";
-        }
-        catch (IOException e)
-        {
-            return "Não consegui gravar o `" + PhaseConfig.FILE_NAME + "`: " + e.getMessage();
-        }
+        });
     }
 
     /**
@@ -862,7 +862,7 @@ public class PhaseService
         return PhaseConfig.load();
     }
 
-    /** O painel de edição como mensagem nova, para os comandos de texto e slash. */
+    /** A biblioteca de fases como mensagem nova, para os comandos de texto e slash. */
     public net.dv8tion.jda.api.utils.messages.MessageCreateData buildPanelMessage()
     {
         PhaseConfig config;
@@ -875,7 +875,8 @@ public class PhaseService
             config = new PhaseConfig();
         }
         return net.dv8tion.jda.api.utils.messages.MessageCreateData.fromEditData(
-                com.jagrosh.jmusicbot.utils.PhaseMessageFormatter.buildPanel(config, -1, 0, null));
+                com.jagrosh.jmusicbot.utils.PhaseLibraryFormatter.buildLibrary(config,
+                        com.jagrosh.jmusicbot.utils.PhaseLibrary.View.HOME, null));
     }
 
     public SegmentPlayer getSegmentPlayer(Guild guild)

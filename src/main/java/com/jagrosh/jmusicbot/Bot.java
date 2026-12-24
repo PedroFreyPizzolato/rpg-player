@@ -32,6 +32,7 @@ import com.jagrosh.jmusicbot.settings.SettingsManager;
 import com.jagrosh.jmusicbot.service.MusicService;
 import com.jagrosh.jmusicbot.service.PhaseService;
 import com.jagrosh.jmusicbot.service.PresetService;
+import com.jagrosh.jmusicbot.service.FolderService;
 import com.jagrosh.jmusicbot.service.SearchService;
 import com.jagrosh.jmusicbot.utils.InstanceLock;
 import com.jagrosh.jmusicbot.utils.YoutubeOauth2TokenHandler;
@@ -63,6 +64,7 @@ public class Bot
     private final SearchService searchService;
     private final PhaseService phaseService;
     private final PresetService presetService;
+    private final FolderService folderService;
     private final YoutubeOauth2TokenHandler youTubeOauth2TokenHandler;
     private final UserInteraction userInteraction;
     private final Instant startTime;
@@ -106,6 +108,7 @@ public class Bot
         this.searchService = new SearchService(this);
         this.phaseService = new PhaseService(this);
         this.presetService = new PresetService();
+        this.folderService = new FolderService();
         
         // Initialize audio load wrapper - use NO_OP when GUI is disabled to avoid monitoring overhead
         this.audioLoadWrapper = isNoGUI() 
@@ -141,6 +144,11 @@ public class Bot
     public PresetService getPresetService()
     {
         return presetService;
+    }
+
+    public FolderService getFolderService()
+    {
+        return folderService;
     }
 
     public synchronized SegmentCapture getSegmentCapture()

@@ -18,16 +18,28 @@ package com.jagrosh.jmusicbot.audio;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonSetter;
+import com.fasterxml.jackson.annotation.Nulls;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sedmelluq.discord.lavaplayer.track.AudioTrack;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiConsumer;
+import java.util.function.Function;
 
 /**
  * As fases de cada faixa, lidas de {@code phases.json} na pasta do bot.
@@ -72,18 +84,88 @@ public class PhaseConfig
 
     public List<Track> tracks = new ArrayList<>();
 
+    /** Pastas de atalhos. Fora do arquivo enquanto ninguém cria uma. */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    @JsonSetter(nulls = Nulls.AS_EMPTY)
+    public List<Folder> folders = new ArrayList<>();
+
     /** true quando esta instância veio de um arquivo no formato antigo. */
     @JsonIgnore
     private transient boolean migrated;
 
-    public static PhaseConfig load() throws IOException
+    /**
+     * Sincronizado com {@link #edit}: no Windows, um leitor com o arquivo aberto faz o
+     * {@code Files.move} de quem está gravando falhar.
+     */
+    public static synchronized PhaseConfig load() throws IOException
     {
         Path path = resolveFile(FILE_NAME);
         if (!Files.exists(path))
             return new PhaseConfig();   // primeira faixa criada pelo bot cria o arquivo
         PhaseConfig config = new ObjectMapper().readValue(path.toFile(), PhaseConfig.class);
         config.migrateLegacyPhases();
+        config.normalizeNames();
         return config;
+    }
+
+    /**
+     * Garante que cada nome identifique uma coisa só. O painel e os atalhos acham tudo pelo nome,
+     * e o arquivo pode ter sido editado à mão, ou por uma versão antiga que aceitava repetidos:
+     * com dois "Boss", excluir um poderia apagar o outro. Repetido ganha número e vazio ganha
+     * nome; nada é descartado além de entradas {@code null}, que não guardam nada.
+     */
+    private void normalizeNames()
+    {
+        tracks.removeIf(Objects::isNull);
+        folders.removeIf(Objects::isNull);
+        uniqueNames(tracks, track -> track.name, (track, name) -> track.name = name, "Sem nome");
+        uniqueNames(folders, folder -> folder.name, (folder, name) -> folder.name = name, "Sem nome");
+        for (Track track : tracks)
+        {
+            track.presets.removeIf(Objects::isNull);
+            uniqueNames(track.presets, preset -> preset.name, (preset, name) -> preset.name = name,
+                    LEGACY_PRESET_NAME);
+        }
+        for (Folder folder : folders)
+        {
+            folder.items.removeIf(Objects::isNull);
+            for (Item item : folder.items)
+            {
+                item.track = item.track == null ? null : item.track.trim();
+                item.preset = item.preset == null ? null : item.preset.trim();
+            }
+        }
+    }
+
+    /**
+     * O primeiro com cada nome fica com ele. Os nomes já em uso são reservados antes: senão o
+     * segundo "Boss" viraria "Boss 2" e tomaria os atalhos de quem já se chamava assim.
+     */
+    private static <T> void uniqueNames(List<T> items, Function<T, String> getter,
+                                        BiConsumer<T, String> setter, String fallback)
+    {
+        Set<String> reserved = new HashSet<>();
+        for (T item : items)
+            if (getter.apply(item) != null)
+                reserved.add(key(getter.apply(item)));
+
+        Set<String> used = new HashSet<>();
+        for (T item : items)
+        {
+            String current = getter.apply(item);
+            boolean blank = current == null || current.isBlank();
+            String base = blank ? fallback : current.trim();
+            String name = base;
+            boolean taken = blank ? reserved.contains(key(name)) : used.contains(key(name));
+            for (int i = 2; taken; i++)
+            {
+                name = base + " " + i;
+                taken = reserved.contains(key(name)) || used.contains(key(name));
+            }
+            used.add(key(name));
+            reserved.add(key(name));
+            setter.accept(item, name);
+        }
     }
 
     /**
@@ -143,6 +225,92 @@ public class PhaseConfig
         Path temp = resolveFile(FILE_NAME + ".tmp");
         new ObjectMapper().writerWithDefaultPrettyPrinter().writeValue(temp.toFile(), this);
         Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    /** Uma alteração no arquivo: devolve a mensagem de erro, ou null para gravar. */
+    public interface Edit
+    {
+        String apply(PhaseConfig config);
+    }
+
+    /**
+     * Lê, altera e grava sob uma trava só. Qualquer pessoa edita pelo painel, e cada edição
+     * regrava o arquivo inteiro: sem a trava, duas ao mesmo tempo perderiam uma delas. Se
+     * {@code edit} devolver erro, nada é gravado.
+     */
+    public static synchronized String edit(Edit edit)
+    {
+        try
+        {
+            PhaseConfig config = load();
+            String error = edit.apply(config);
+            if (error == null)
+                config.save();
+            return error;
+        }
+        catch (IOException e)
+        {
+            return "Não consegui gravar o `" + FILE_NAME + "`: " + e.getMessage();
+        }
+    }
+
+    /**
+     * Identifica música, preset ou pasta nos ids do painel. Sai do nome, e não da posição,
+     * porque posições mudam quando alguém exclui algo com outro painel aberto; e é curta porque
+     * o nome não caberia no limite de 100 caracteres do Discord.
+     */
+    public static String key(String name)
+    {
+        try
+        {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                    .digest(name.trim().toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 5);
+        }
+        catch (NoSuchAlgorithmException e)
+        {
+            throw new IllegalStateException(e);   // toda JVM traz SHA-256
+        }
+    }
+
+    public Track trackByKey(String key)
+    {
+        for (Track track : tracks)
+            if (track.name != null && key(track.name).equals(key))
+                return track;
+        return null;
+    }
+
+    public Track track(String name)
+    {
+        for (Track track : tracks)
+            if (track.name != null && track.name.equalsIgnoreCase(name))
+                return track;
+        return null;
+    }
+
+    public Folder folderByKey(String key)
+    {
+        for (Folder folder : folders)
+            if (folder.name != null && key(folder.name).equals(key))
+                return folder;
+        return null;
+    }
+
+    public Folder folder(String name)
+    {
+        for (Folder folder : folders)
+            if (folder.name != null && folder.name.equalsIgnoreCase(name))
+                return folder;
+        return null;
+    }
+
+    /** As pastas com um atalho para esta música; {@code preset} null aceita qualquer preset. */
+    public List<Folder> foldersWith(String track, String preset)
+    {
+        return folders.stream()
+                .filter(folder -> folder.items.stream().anyMatch(item -> item.pointsTo(track, preset)))
+                .toList();
     }
 
     /**
@@ -212,15 +380,6 @@ public class PhaseConfig
     {
         for (int i = 0; i < tracks.size(); i++)
             if (tracks.get(i).matches(playing))
-                return i;
-        return -1;
-    }
-
-    /** Índice da faixa pelo nome exato — para quando já se sabe qual {@link Track} é (modo fase). */
-    public int indexOfName(String name)
-    {
-        for (int i = 0; i < tracks.size(); i++)
-            if (tracks.get(i).name != null && tracks.get(i).name.equalsIgnoreCase(name))
                 return i;
         return -1;
     }
@@ -309,6 +468,14 @@ public class PhaseConfig
             return null;
         }
 
+        public Preset presetByKey(String key)
+        {
+            for (Preset preset : presets)
+                if (preset.name != null && key(preset.name).equals(key))
+                    return preset;
+            return null;
+        }
+
         public Segmentation firstSegmentation()
         {
             return presets.isEmpty() ? null : new Segmentation(this, presets.get(0));
@@ -352,6 +519,41 @@ public class PhaseConfig
                 if (alias != null && matchesSource(alias, uri, identifier))
                     return true;
             return false;
+        }
+    }
+
+    /** Uma pasta da biblioteca. Guarda atalhos, nunca a música: apagá-la não apaga nada mais. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class Folder
+    {
+        public String name;
+        @JsonSetter(nulls = Nulls.AS_EMPTY)
+        public List<Item> items = new ArrayList<>();
+    }
+
+    /** Atalho de pasta: a música e o preset com que ela deve começar, pelos nomes. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static class Item
+    {
+        public String track;
+        public String preset;
+
+        public Item()
+        {
+        }
+
+        public Item(String track, String preset)
+        {
+            this.track = track;
+            this.preset = preset;
+        }
+
+        public boolean pointsTo(String trackName, String presetName)
+        {
+            return track != null && track.equalsIgnoreCase(trackName)
+                    && (presetName == null || preset != null && preset.equalsIgnoreCase(presetName));
         }
     }
 
