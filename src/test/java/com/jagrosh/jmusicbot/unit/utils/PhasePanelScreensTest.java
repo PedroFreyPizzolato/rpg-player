@@ -170,6 +170,25 @@ class PhasePanelScreensTest
     }
 
     @Test
+    @DisplayName("a busca muda o título e lista os resultados na própria tela")
+    void searchResultsAreVisibleWithoutOpeningTheSelect()
+    {
+        track("Crown", "Chefe");
+        track("Paintress", "Exemplo");
+        MessageEditData screen = PhaseLibraryFormatter.buildLibrary(config,
+                new View(PhaseLibrary.ALL, 0, "cro"), null);
+        assertTrue(screen.getEmbeds().get(0).getTitle().contains("cro"));
+        assertTrue(description(screen).contains("1 resultado(s)"), description(screen));
+        assertTrue(description(screen).contains("Crown"), description(screen));
+        assertTrue(description(screen).contains("Chefe"), description(screen));
+        assertFalse(description(screen).contains("Paintress"), description(screen));
+        assertTrue(select(screen, "open").getPlaceholder().contains("resultado"));
+
+        MessageEditData plain = PhaseLibraryFormatter.buildLibrary(config, View.HOME, null);
+        assertEquals("🎬 Biblioteca de fases", plain.getEmbeds().get(0).getTitle());
+    }
+
+    @Test
     @DisplayName("renomear e apagar só valem dentro de uma pasta")
     void renameAndDeleteOnlyInsideAFolder()
     {

@@ -233,6 +233,10 @@ class PhaseInteractionListenerTest
 
         verify(click("phase:panel")).reply(captor.capture());
         assertEquals("Chefe", chosen(captor.getValue().getComponents(), "selectpreset"));
+
+        verify(click("phase:library")).reply(captor.capture());
+        assertEquals("Todas", chosen(captor.getValue().getComponents(), "folder"),
+                "o botão Biblioteca pula o editor mesmo com música tocando");
     }
 
     @Test

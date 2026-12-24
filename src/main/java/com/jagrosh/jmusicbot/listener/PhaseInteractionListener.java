@@ -78,7 +78,8 @@ public class PhaseInteractionListener extends ListenerAdapter
 
         switch (action)
         {
-            case "panel" -> showPanel(event);
+            case "panel" -> showPanel(event, false);
+            case "library" -> showPanel(event, true);
             case "tophases" -> switchMode(event, true);
             case "tonormal" -> switchMode(event, false);
 
@@ -610,13 +611,14 @@ public class PhaseInteractionListener extends ListenerAdapter
      * Primeira abertura: mensagem efêmera nova, só para quem clicou. Se o que está tocando é uma
      * música cadastrada, abre nela, e no preset que toca; senão, na biblioteca.
      */
-    private void showPanel(ButtonInteractionEvent event)
+    private void showPanel(ButtonInteractionEvent event, boolean library)
     {
         PhaseConfig config = load(event);
         if (config == null)
             return;
         event.reply(net.dv8tion.jda.api.utils.messages.MessageCreateData.fromEditData(
-                        currentScreen(event.getGuild(), config)))
+                        library ? PhaseLibraryFormatter.buildLibrary(config, View.HOME, null)
+                                : currentScreen(event.getGuild(), config)))
                 .setEphemeral(true).queue();
     }
 

@@ -296,6 +296,27 @@ class BotConfigUnitTest extends BaseConfigTest {
         }
         
         @Test
+        @DisplayName("um config.txt sem o apelido de fase ainda aceita fases")
+        void phaseCommandAnswersToPluralByDefault() throws IOException {
+            setConfigFileProperty(createTempConfigFile("""
+                meta {
+                  configVersion = 1
+                }
+                discord.token = test_token
+                discord.owner = 123456789
+                commands.aliases {
+                  play = [ p ]
+                }
+                """));
+
+            BotConfig config = new BotConfig(mockUserInteraction);
+            config.load();
+
+            assertArrayEquals(new String[] { "fases" }, config.getAliases("fase"));
+            assertArrayEquals(new String[] { "p" }, config.getAliases("play"));
+        }
+
+        @Test
         @DisplayName("getAliases() returns empty array for non-existent command")
         void getAliasesReturnsEmptyArrayForNonExistentCommand() throws IOException {
             String configContent = """

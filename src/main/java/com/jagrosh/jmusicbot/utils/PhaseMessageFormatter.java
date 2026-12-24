@@ -154,7 +154,7 @@ public class PhaseMessageFormatter
                 .addOptions(options)
                 .build()));
 
-        rows.add(ActionRow.of(openPanelButton(), switchToNormalButton()));
+        rows.add(ActionRow.of(openPanelButton(), openLibraryButton(), switchToNormalButton()));
         return rows;
     }
 
@@ -176,6 +176,12 @@ public class PhaseMessageFormatter
     public static Button openPanelButton()
     {
         return Button.secondary(id("panel"), "Fases").withEmoji(Emoji.fromUnicode("🎬"));
+    }
+
+    /** Vai direto à biblioteca, onde {@link #openPanelButton()} abriria o editor da música tocando. */
+    public static Button openLibraryButton()
+    {
+        return Button.secondary(id("library"), "Biblioteca").withEmoji(Emoji.fromUnicode("📁"));
     }
 
     /**

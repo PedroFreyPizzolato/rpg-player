@@ -35,6 +35,7 @@ import net.dv8tion.jda.api.utils.messages.MessageEditData;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import static com.jagrosh.jmusicbot.utils.PhaseMessageFormatter.cut;
 
@@ -90,7 +91,7 @@ public final class PhaseLibraryFormatter
                         .withDisabled(folder == null),
                 Button.success(id("newtrack", "", view), "Nova faixa").withEmoji(Emoji.fromUnicode("➕"))));
 
-        return screen("🎬 Biblioteca de fases", describeLibrary(config, view, page, folder), notice, rows);
+        return screen(view.query().isEmpty() ? "🎬 Biblioteca de fases" : "🔍 Busca: " + view.query(), describeLibrary(config, view, page, folder), notice, rows);
     }
 
     private static String describeLibrary(PhaseConfig config, View view, Page<Entry> page,
@@ -101,9 +102,9 @@ public final class PhaseLibraryFormatter
         boolean searching = !view.query().isEmpty();
 
         if (page.total() > 0)
-            return place + " · " + page.total() + (searching
-                    ? " resultado(s) para **" + view.query() + "**" : " música(s)")
-                    + " · página " + (page.page() + 1) + "/" + page.pages();
+            return place + " · " + page.total() + (searching ? " resultado(s)" : " música(s)")
+                    + " · página " + (page.page() + 1) + "/" + page.pages()
+                    + (searching ? "\n\n" + listResults(page) : "");
         if (searching)
             return place + "\nNada encontrado para **" + view.query() + "** aqui.";
         if (config.tracks.isEmpty())
@@ -111,6 +112,16 @@ public final class PhaseLibraryFormatter
                     + " o nome e a URL (ou caminho do arquivo).";
         return place + (folder == null ? "\nToda música já está em alguma pasta."
                 : "\nPasta vazia. Abra uma música em **Todas**, escolha o preset e use **📁 Pastas**.");
+    }
+
+    /** Sem a lista na tela, a busca parecia não ter feito nada até alguém abrir o select. */
+    private static String listResults(Page<Entry> page)
+    {
+        // cortes: 25 linhas assim ficam abaixo do teto de 4096 da descrição
+        return page.items().stream()
+                .map(entry -> "• **" + cut(entry.track().name, 80) + "**"
+                        + (entry.preset() == null ? "" : " · " + cut(entry.preset().name, 40)))
+                .collect(Collectors.joining("\n"));
     }
 
     private static StringSelectMenu folderSelect(PhaseConfig config, View view, int folderPage)
@@ -152,7 +163,8 @@ public final class PhaseLibraryFormatter
                     .withDescription(hasPreset ? "Preset: " + cut(entry.preset().name, 80) : "Sem preset"));
         }
         return StringSelectMenu.create(id("open", "", view))
-                .setPlaceholder("Escolha uma música...")
+                .setPlaceholder(view.query().isEmpty() ? "Escolha uma música..."
+                        : "Escolha entre " + page.total() + " resultado(s)...")
                 .addOptions(options)
                 .build();
     }
